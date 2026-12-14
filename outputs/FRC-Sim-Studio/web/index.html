@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FRC Sim Studio</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header class="header"><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>FRC <strong>Sim Studio</strong></span></div>
+<div class="header-actions"><button id="open-file" class="secondary">Open project</button><button id="reduce-stl" class="secondary">Reduce STL</button><a href="/api/save" class="secondary">Save ZIP</a></div></header>
+<main>
+<div class="title"><div><p>Simulation workspace</p><h1 id="project-title">Bunnybots intake</h1></div>
+<label class="preset">Model preset<select id="preset"><option>Bunnybots intake</option><option>Single roller</option></select></label></div>
+<div class="workspace">
+<section class="viewer-panel" aria-label="Simulation viewport">
+<div class="viewer-bar"><span><i id="lamp"></i><strong id="run-state">Paused</strong></span><span id="clock">0.00 s</span></div>
+<div class="viewport" id="viewport"><img id="frame" alt="MuJoCo simulation of the selected model"><div id="shaft-markers" aria-label="Shaft labels"></div><div id="frame-error" hidden></div></div>
+<div class="transport"><div><button id="run" class="primary">Run</button><button id="reset">Reset</button><button id="replay">Replay pickup</button></div><label class="show-labels"><input id="show-shafts" type="checkbox" checked> Roller labels</label><label class="show-labels"><input id="show-drives" type="checkbox"> Drive shaft labels</label></div>
+<div id="shaft-key" aria-label="Shaft key"></div>
+</section>
+<aside class="controls-panel">
+<div class="control-heading"><h2>Controls</h2><div><button id="add-joint">Joint</button><button id="add-motor">Motor</button><button id="test-torque">Torque test</button></div></div>
+<div id="controls"></div>
+<div class="control-heading transmission-heading"><h2>Transmission</h2><button id="add-transmission">Add stage</button></div>
+<div id="transmission-list"></div>
+</aside>
+</div>
+<section class="metrics" aria-label="Simulation status">
+<div><span>Bodies</span><strong id="bodies">—</strong></div><div><span>Joints</span><strong id="joints">—</strong></div>
+<div><span>Contacts</span><strong id="contacts">—</strong></div><div><span>Solver warnings</span><strong id="warnings">—</strong></div>
+</section>
+<p class="message" id="message" role="status"></p>
+</main>
+<input id="file" type="file" accept=".zip,.xml,.urdf,.obj,.stl" hidden>
+<dialog id="motor-dialog">
+<form id="motor-form"><div class="modal-head"><h2>Motor and gearing</h2><button type="button" data-close>Close</button></div>
+<label>Motor name<input name="name" value="Intake_motor" required></label>
+<label>Output shaft<select name="shaft" id="shafts" required></select></label>
+<label>Motor type<select id="motor-preset"><option>Kraken X60</option><option>Custom datasheet</option></select></label>
+<div class="fields">
+<label>Motor turns per output turn<input name="reduction" type="number" step="any" min=".001" value="3" required></label>
+<label>Rated voltage (V)<input name="volts" type="number" step="any" value="12" required></label>
+<label>Free speed (RPM)<input name="rpm" type="number" step="any" value="6000" required></label>
+<label>Stall torque (N·m)<input name="torque" type="number" step="any" value="7.09" required></label>
+<label>Stall current (A)<input name="stall" type="number" step="any" value="366" required></label>
+<label>Free current (A)<input name="free" type="number" step="any" value="2" required></label>
+<label>Current limit (A)<input name="limit" type="number" step="any" value="40" required></label>
+</div>
+<label>Driven joints and signed ratios<textarea name="followers" rows="3" placeholder="front_roller = -1"></textarea></label>
+<p class="form-note">Enter one joint per line. A negative ratio reverses the driven shaft.</p>
+<p class="error" role="alert"></p><button class="primary">Apply drive</button>
+</form>
+</dialog>
+<dialog id="joint-dialog"><form id="joint-form">
+<div class="modal-head"><h2>Set up joint</h2><button type="button" data-close>Close</button></div>
+<label>Body<select id="body-options" name="body" required></select></label>
+<label>Connection<select name="kind"><option>hinge</option><option>slide</option><option>fixed</option></select></label>
+<label>Local axis X Y Z<input name="axis" value="1 0 0" required></label>
+<label>Local anchor in meters<input name="anchor" value="0 0 0" required></label>
+<p class="form-note">The connection uses the body's current parent.</p>
+<p class="error" role="alert"></p><button class="primary">Apply joint</button>
+</form></dialog>
+<dialog id="transmission-dialog"><form id="transmission-form">
+<div class="modal-head"><h2>Add transmission</h2><button type="button" data-close>Close</button></div>
+<div class="shaft-pair">
+<label>Driver<select name="source" id="transmission-source" required></select></label>
+<span aria-hidden="true">:</span>
+<label>Driven<select name="target" id="transmission-target" required></select></label>
+</div>
+<label>Driver : driven ratio<input type="text" name="ratio" value="1:1" placeholder="16:32" required aria-describedby="ratio-preview"></label>
+<output id="ratio-preview" aria-live="polite"></output>
+<details id="transmission-options">
+<summary id="transmission-summary">Meshing gears · Reverse</summary>
+<label>Drive type<select name="kind"><option value="gear">Meshing gears</option><option value="belt">Timing belt and pulleys</option><option value="chain">Chain and sprockets</option></select></label>
+<label class="direction"><input type="checkbox" name="reverse" checked> Reverse driven shaft</label>
+</details>
+<p class="error" role="alert"></p><button class="primary">Save ratio</button>
+</form></dialog>
+<dialog id="torque-dialog"><form id="torque-form">
+<div class="modal-head"><h2>Torque test</h2><button type="button" data-close>Close</button></div>
+<label>What should move?<select name="mode" id="torque-mode"></select></label>
+<label id="torque-motor-field">Shaft motor<select name="motor" id="torque-motor"></select></label>
+<div class="fields">
+<label>Applied voltage (V)<input name="voltage" type="number" step="any" value="-6" required></label>
+<label><span id="torque-target-label">Travel target (degrees)</span><input name="target" type="number" min=".1" step="any" value="105" required></label>
+<label>Time limit (s)<input name="duration" type="number" min=".1" max="10" step="any" value="2" required></label>
+</div>
+<p class="form-note">The test starts from reset. It checks the configured torque limit and tries lower limits without changing the scene.</p>
+<button id="run-torque" class="primary">Run torque test</button>
+<div id="torque-results" role="status"></div><p class="error" role="alert"></p>
+</form></dialog>
+<dialog id="reduce-dialog"><form id="reduce-form">
+<div class="modal-head"><h2>Reduce STL mesh</h2><button type="button" data-close>Close</button></div>
+<label>STL file<input name="mesh" type="file" accept=".stl" required></label>
+<label>Maximum triangles<input name="target" type="number" value="190000" min="1" max="199999" step="1" required></label>
+<p class="form-note">Downloads a new binary STL. The original file stays unchanged.</p>
+<button id="reduce-download" class="primary">Reduce and download</button>
+<p class="error" role="alert"></p><p id="reduce-result" role="status"></p>
+</form></dialog>
+</body>
+</html>

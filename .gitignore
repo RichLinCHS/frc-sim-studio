@@ -1,0 +1,9 @@
+work/
+.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+*.log
+MUJOCO_LOG.TXT

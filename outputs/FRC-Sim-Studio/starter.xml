@@ -1,0 +1,25 @@
+<mujoco model="Single roller starter">
+  <compiler angle="radian"/>
+  <option timestep=".001" integrator="implicitfast"/>
+  <worldbody>
+    <light pos="0 -1 2"/>
+    <geom name="floor" type="plane" size="2 2 .05" rgba=".25 .29 .34 1" friction="1 .01 .003" condim="6"/>
+    <body name="roller" pos="0 0 .131">
+      <joint name="roller_shaft" type="hinge" axis="1 0 0" damping=".003"/>
+      <geom name="roller_tire" type="cylinder" size=".04 .22" quat=".70710678 0 .70710678 0"
+            mass=".35" rgba=".2 .47 .86 1" friction="1 .01 .002"/>
+    </body>
+    <body name="foam_piece" pos="0 -.07 .0763">
+      <freejoint name="foam_piece"/>
+      <geom name="foam_cylinder" type="cylinder" size=".0762 .2286" mass=".22"
+            quat=".70710678 0 .70710678 0" rgba=".95 .47 .1 1"
+            priority="2" solref=".025 1" solimp=".15 .72 .022 .5 2"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <general name="Rollers_Kraken_3_V" joint="roller_shaft" gaintype="fixed" gainprm=".5908333333"
+             biastype="affine" biasprm="0 0 -.0112227" ctrllimited="true" ctrlrange="-12 12"
+             forcelimited="true" forcerange="-.774863388 .774863388"/>
+    <motor name="Foam_push_N" joint="foam_piece" gear="0 1 0 0 0 0" ctrllimited="true" ctrlrange="-5 5"/>
+  </actuator>
+</mujoco>

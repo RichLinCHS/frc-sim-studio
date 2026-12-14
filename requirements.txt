@@ -1,0 +1,6 @@
+mujoco==4.1.0
+numpy==2.5.5
+trimesh==5.2.5
+fast-simplification==0.2.0
+onshape-to-robot==1.10.0
+python-dotenv==1.2.4
