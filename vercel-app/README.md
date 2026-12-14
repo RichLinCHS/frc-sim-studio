@@ -6,8 +6,9 @@ project ZIP exported from FRC Sim Studio. The browser loads that file locally.
 The app runs without the Windows workstation or the Python server.
 
 For development, run npm ci and npm run dev in this directory. Run npm run
-build for the production files in dist. On Vercel, use this directory as the
-project root, the Vite preset, and dist as the output directory.
+build for the production files in dist. Vercel can use the repository root
+with its root vercel.json. If the Vercel project root is set to vercel-app,
+the config in this directory applies instead.
 
 The hosted version supports MJCF XML and ZIP loading, simulation playback,
 actuator controls, basic telemetry, adding a Kraken, editing signed shaft
