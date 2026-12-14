@@ -8,6 +8,8 @@ import {mountImportPage} from "./import-page.js";
 import starter from "./starter.xml?raw";
 import {plateEstimate, readPlateSettings, samplePlateContact, savePlateSettings} from "./plate-load.js";
 import {addCollisionShapes} from "./collision-setup.js";
+import {deformableCylinders, makeDeformable} from "./deformable-parts.js";
+import {attachHardware} from "./attach-hardware.js";
 import "./style.css";
 
 const byId = id => document.getElementById(id);
@@ -19,6 +21,8 @@ let physics, model, data, files, entry, timestep, running = false;
 let jointMarkers = [];
 let editableParts = new Map();
 const pendingCollisions = [];
+const pendingDeformations = new Set();
+let flexDrawn = [];
 let drawn = [], drawGroup = new THREE.Group(), motors = [];
 const world = new THREE.Scene();
 world.background = new THREE.Color(0x111c2c);
@@ -69,6 +73,11 @@ function primitive(type, x, y, z) {
 function clearObjects() {
   for (const geometry of new Set(drawn.map(item => item.object.geometry))) geometry.dispose();
   for (const item of drawn) item.object.material.dispose();
+  for (const {object} of flexDrawn) {
+    object.geometry.dispose();
+    object.material.dispose();
+  }
+  flexDrawn = [];
   drawGroup.clear();
   drawn = [];
 }
@@ -101,6 +110,20 @@ function makeObjects() {
     drawGroup.add(object);
     drawn.push({i, object, type, body: model.geom_bodyid[i]});
   }
+  for (let i = 0; i < model.nflex; i++) {
+    if (model.flex_dim[i] !== 3 || !model.flex_shellnum[i]) continue;
+    const start = model.flex_vertadr[i], count = model.flex_vertnum[i];
+    const indices = model.flex_shelldataadr[i], end = indices + model.flex_shellnum[i] * 3;
+    const rgba = model.flex_rgba.slice(i * 4, i * 4 + 4);
+    if (rgba[3] <= .03 && !solidView) continue;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+    geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(model.flex_shell.slice(indices, end)), 1));
+    const material = new THREE.MeshStandardMaterial({color: new THREE.Color(rgba[0], rgba[1], rgba[2]), side: THREE.DoubleSide});
+    const object = new THREE.Mesh(geometry, material);
+    drawGroup.add(object);
+    flexDrawn.push({object, start, count, body: model.flex_vertbodyid[start]});
+  }
 }
 
 function syncPose() {
@@ -114,6 +137,18 @@ function syncPose() {
       matrices[m + 3], matrices[m + 4], matrices[m + 5], 0,
       matrices[m + 6], matrices[m + 7], matrices[m + 8], 0, 0, 0, 0, 1);
     object.quaternion.setFromRotationMatrix(rotation);
+  }
+  if (flexDrawn.length) {
+    const vertices = data.flexvert_xpos;
+    for (const {object, start, count} of flexDrawn) {
+      const geometry = object.geometry;
+      const position = geometry.getAttribute("position");
+      position.array.set(vertices.subarray(start * 3, (start + count) * 3));
+      position.needsUpdate = true;
+      geometry.computeVertexNormals();
+      geometry.computeBoundingBox();
+      geometry.computeBoundingSphere();
+    }
   }
 }
 
@@ -152,6 +187,7 @@ function buildInputs() {
   byId("cad-actions").hidden = !partNames.length;
   byId("cad-form").elements.part.replaceChildren(...partNames.map(name => new Option(name, name)));
   buildJointMarkers();
+  buildTransmissionPicker();
   const joints = Array.from({length: model.njnt}, (_, i) => model.jnt_type[i] === 3
     ? physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, i) : "").filter(Boolean);
   for (const select of [ratioForm.elements.driver, ratioForm.elements.driven]) {
@@ -226,6 +262,7 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false, compil
   if (!preserveCamera) {
     byId("solid-view").checked = false;
     pendingCollisions.length = 0;
+    pendingDeformations.clear();
   }
   model = candidate;
   const option = model.opt;
@@ -240,7 +277,7 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false, compil
   syncPose();
   if (!preserveCamera) {
     const bounds = new THREE.Box3();
-    for (const item of drawn) if (item.type !== 0) bounds.expandByObject(item.object);
+    for (const item of [...drawn, ...flexDrawn]) if (item.type !== 0) bounds.expandByObject(item.object);
     if (bounds.isEmpty()) bounds.set(new THREE.Vector3(-.5,-.5,0), new THREE.Vector3(.5,.5,.5));
     const center = bounds.getCenter(new THREE.Vector3());
     const size = Math.max(.1, bounds.getSize(new THREE.Vector3()).length());
@@ -424,7 +461,18 @@ function partDescription(name) {
   return "Fixed";
 }
 
+function selectedMotorName(name) {
+  return ("Kraken_" + name.replace(/[^A-Za-z0-9_]/g, "_")).slice(0, 80);
+}
+
 function drivingHinge(name) {
+  if (!name) return null;
+  const motor = physics.mj_name2id(model, physics.mjtObj.mjOBJ_ACTUATOR.value, selectedMotorName(name));
+  if (motor >= 0) {
+    const joint = model.actuator_trnid[motor * 2];
+    const jointName = physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, joint);
+    if (jointName && model.jnt_type[joint] === 3) return jointName;
+  }
   for (let id = partId(name); id > 0; id = model.body_parentid[id]) {
     if (!model.body_jntnum[id]) continue;
     const start = model.body_jntadr[id], end = start + model.body_jntnum[id];
@@ -438,11 +486,36 @@ function drivingHinge(name) {
   return null;
 }
 
+function buildTransmissionPicker() {
+  const parts = new Map();
+  const drivetrain = /gear|pulley|sprocket|shaft|kraken|motor/i;
+  for (const {i, body} of drawn) {
+    if (body <= 0) continue;
+    const bodyName = physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, body);
+    const geomName = physics.mj_id2name(model, physics.mjtObj.mjOBJ_GEOM.value, i);
+    const meshId = model.geom_type[i] === 7 ? model.geom_dataid[i] : -1;
+    const meshName = meshId >= 0 ? physics.mj_id2name(model, physics.mjtObj.mjOBJ_MESH.value, meshId) : "";
+    const label = [bodyName, geomName, meshName].find(value => drivetrain.test(value || ""));
+    if (label && bodyName) parts.set(bodyName, label);
+  }
+  const picker = byId("transmission-part");
+  picker.replaceChildren(new Option(parts.size ? "Choose drivetrain part" : "Select a part in the view", ""),
+    ...[...parts].sort((a, b) => a[1].localeCompare(b[1])).map(([name, label]) =>
+      new Option(label.replaceAll("_", " "), name)));
+}
+byId("transmission-part").onchange = event => {
+  const name = event.target.value;
+  if (!name) return;
+  setSelectionMode(true);
+  selectPart(name);
+  byId("part-selection").scrollIntoView({block:"nearest"});
+};
+
 function selectPart(name) {
   needsRender = true;
   const id = partId(name);
   selectedPart = id > 0 ? name : null;
-  for (const item of drawn) {
+  for (const item of [...drawn, ...flexDrawn]) {
     item.object.material.emissive.setHex(id > 0 && item.body === id ? 0x148f71 : 0x000000);
   }
   const section = byId("part-selection");
@@ -453,10 +526,14 @@ function selectPart(name) {
   byId("part-motion").textContent = partDescription(name);
   byId("part-actions").hidden = !editable;
   byId("collision-add").hidden = !editableParts.has(name);
+  const hasCylinder = deformableCylinders(model, id).length > 0;
+  byId("make-deformable").hidden = !hasCylinder;
+  byId("make-deformable").disabled = pendingDeformations.has(name);
   const hinge = drivingHinge(name);
-  byId("part-drive-actions").hidden = !hinge;
-  byId("part-drive-joint").textContent = hinge ? "Drive joint · " + hinge : "";
-  byId("selected-driver").disabled = byId("selected-driven").disabled = byId("apply").disabled;
+  byId("part-drive-actions").hidden = !ratioForm.elements.driver.options.length;
+  byId("attach-hardware").hidden = !editableParts.has(name) || model.body_jntnum[id] !== 0;
+  byId("part-drive-joint").textContent = hinge ? "Drive joint · " + hinge : "Choose an output hinge when adding a motor.";
+  byId("selected-driver").disabled = byId("selected-driven").disabled = !hinge || byId("apply").disabled;
   if (!editable) byId("part-motion").textContent += " · Joint editing unavailable for this body";
   byId("compliance-form").hidden = !partContacts(model, id).colliders.length;
   byId("compliance-status").textContent = "";
@@ -519,7 +596,20 @@ function renderPhysicsSetup() {
     item.append(shape.body + " · " + shape.type, remove);
     return item;
   }));
-  list.hidden = byId("apply-collisions").hidden = !pendingCollisions.length;
+  for (const part of pendingDeformations) {
+    const item = document.createElement("li");
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.onclick = () => {
+      pendingDeformations.delete(part);
+      if (selectedPart === part) byId("make-deformable").disabled = false;
+      renderPhysicsSetup();
+    };
+    item.append(part + " · deformable", remove);
+    list.append(item);
+  }
+  list.hidden = byId("apply-collisions").hidden = !pendingCollisions.length && !pendingDeformations.size;
 }
 
 const collisionForm = byId("collision-form");
@@ -623,15 +713,87 @@ async function rebuildProject(next, heading) {
   }
 }
 
+byId("make-deformable").onclick = () => {
+  if (!selectedPart || !deformableCylinders(model, partId(selectedPart)).length) return;
+  pendingDeformations.add(selectedPart);
+  byId("make-deformable").disabled = true;
+  renderPhysicsSetup();
+  message("Queued deformation with estimated stiffness. Build the queued changes to use it.");
+};
+
 byId("apply-collisions").onclick = async () => {
-  if (!pendingCollisions.length) return;
+  if (!pendingCollisions.length && !pendingDeformations.size) return;
   try {
-    const next = addCollisionShapes(files, entry, pendingCollisions);
-    if (!await rebuildProject(next, "Building collision shapes")) return;
+    let next = addCollisionShapes(files, entry, pendingCollisions);
+    const flexCount = pendingDeformations.size;
+    for (const name of pendingDeformations) {
+      const body = partId(name);
+      next = makeDeformable(physics, model, next, entry, body, body === foamBody);
+    }
+    if (!await rebuildProject(next, "Building contact shapes and deformation")) return;
     pendingCollisions.length = 0;
+    pendingDeformations.clear();
     renderPhysicsSetup();
-    message("Collision shapes added. Turn on Solid view to inspect them, or save the project ZIP.");
+    message(flexCount ? "Deformable shapes added. Run the simulation and save the MuJoCo ZIP."
+      : "Collision shapes added. Turn on Solid view to inspect them, or save the project ZIP.");
   } catch (error) { message(error.message || String(error), true); }
+};
+
+const hardwareForm = byId("hardware-form");
+const hardwareDialog = byId("hardware-dialog");
+const hardwareError = byId("hardware-error");
+function relativeHardwarePose(source, parent) {
+  const moving = partId(source), target = partId(parent);
+  const position = id => new THREE.Vector3().fromArray(data.xpos, id * 3);
+  const orientation = id => {
+    const q = data.xquat, i = id * 4;
+    return new THREE.Quaternion(q[i+1], q[i+2], q[i+3], q[i]);
+  };
+  const inverse = orientation(target).invert();
+  return {position: position(moving).sub(position(target)).applyQuaternion(inverse),
+    orientation: inverse.multiply(orientation(moving))};
+}
+hardwareForm.elements.parent.onchange = () => {
+  const parent = hardwareForm.elements.parent.value;
+  hardwareForm.elements.position.value = parent ? relativeHardwarePose(selectedPart, parent).position
+    .toArray().map(value => Number((value * 1000).toFixed(4))).join(" ") : "";
+};
+byId("attach-hardware").onclick = () => {
+  const moving = partId(selectedPart);
+  if (moving < 1) return;
+  pause();
+  const candidates = [...editableParts.keys()].filter(name => {
+    let id = partId(name);
+    if (id < 1) return false;
+    while (id > 0) {
+      if (id === moving) return false;
+      id = model.body_parentid[id];
+    }
+    return true;
+  });
+  hardwareForm.elements.parent.replaceChildren(new Option("Choose a parent", ""),
+    ...candidates.sort().map(name => new Option(name, name)));
+  hardwareForm.elements.position.value = "";
+  byId("hardware-part").textContent = byId("part-name").textContent;
+  hardwareError.textContent = "";
+  hardwareDialog.showModal();
+};
+byId("hardware-cancel").onclick = () => hardwareDialog.close();
+hardwareForm.onsubmit = async event => {
+  event.preventDefault();
+  try {
+    const parent = hardwareForm.elements.parent.value;
+    const position = hardwareForm.elements.position.value.trim().split(/[\s,]+/).map(Number);
+    if (!parent || position.length !== 3 || !position.every(Number.isFinite)) throw Error("Choose a parent and enter three coordinates.");
+    const {orientation: q} = relativeHardwarePose(selectedPart, parent);
+    const next = attachHardware(files, entry, selectedPart, parent, position.map(value => value / 1000), [q.w, q.x, q.y, q.z]);
+    hardwareDialog.close();
+    if (await rebuildProject(next, "Attaching hardware")) message("Hardware attached. It now follows its new parent.");
+    else hardwareDialog.showModal();
+  } catch (error) {
+    if (!hardwareDialog.open) hardwareDialog.showModal();
+    hardwareError.textContent = error.message || String(error);
+  }
 };
 
 const plateForm = byId("plate-form");
@@ -794,7 +956,7 @@ byId("drag-foam").onclick = () => {
 function startFoamDrag(event) {
   if (!foamMode || foamBody < 0 || foamDrag || (event.pointerType === "mouse" && event.button !== 0)) return;
   setPointerRay(event);
-  const objects = drawn.filter(item => item.body === foamBody).map(item => item.object);
+  const objects = [...drawn, ...flexDrawn].filter(item => item.body === foamBody).map(item => item.object);
   if (!raycaster.intersectObjects(objects, false).length) return;
   pause();
   const j = model.body_jntadr[foamBody];
@@ -830,7 +992,8 @@ function pickPart(event) {
   if (distance > 8) return;
   setPointerRay(event);
   const hits = raycaster.intersectObjects(drawGroup.children, false);
-  const picked = hits.map(hit => drawn.find(item => item.object === hit.object))
+  const objects = [...drawn, ...flexDrawn];
+  const picked = hits.map(hit => objects.find(item => item.object === hit.object))
     .find(item => item && item.body > 0 && item.type !== 0);
   const name = picked && physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, picked.body);
   selectPart(name || null);
@@ -960,13 +1123,21 @@ intakeMotors.onsubmit = async event => {
   }
 };
 
-function openMotorForm(shaft) {
+function openMotorForm(shaft, source) {
   byId("motor-error").textContent = "";
-  if (shaft) byId("motor-form").elements.shaft.value = shaft;
+  const controls = byId("motor-form").elements;
+  if (source) {
+    controls.shaft.selectedIndex = -1;
+    if (shaft) controls.shaft.value = shaft;
+    controls.name.value = selectedMotorName(source);
+  } else {
+    if (controls.shaft.selectedIndex < 0) controls.shaft.selectedIndex = 0;
+    controls.name.value = "Kraken_new";
+  }
   byId("motor").showModal();
 }
 byId("add-motor").onclick = () => openMotorForm();
-byId("drive-selected").onclick = () => openMotorForm(drivingHinge(selectedPart));
+byId("drive-selected").onclick = () => openMotorForm(drivingHinge(selectedPart), selectedPart);
 for (const role of ["driver", "driven"]) {
   byId("selected-" + role).onclick = () => {
     const joint = drivingHinge(selectedPart);

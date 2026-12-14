@@ -44,7 +44,7 @@ export function changeCompliance(engine, model, files, entry, body, profile) {
   const names = new Set();
   const targets = colliders.map(id => {
     const geomName = name("mjOBJ_GEOM", id);
-    if (geomName) {
+    if (authored.has(geomName)) {
       names.add(geomName);
       return authored.get(geomName);
     }

@@ -45,8 +45,9 @@ export function loadCompiled(engine, bytes) {
 }
 
 export function saveZip(files, entry) {
-  const archive = entry && !entry.includes("/") && !Object.hasOwn(files, "model.xml")
-    ? {...files, "model.xml": files[entry]} : files;
+  const root = entry && !entry.includes("/") && entry !== "model.xml";
+  const modelIsIncluded = root && Object.hasOwn(files, "model.xml") && modelDocuments(files, entry).has("model.xml");
+  const archive = root && !modelIsIncluded ? {...files, "model.xml": files[entry]} : files;
   return zipSync(archive, {level: 3});
 }
 

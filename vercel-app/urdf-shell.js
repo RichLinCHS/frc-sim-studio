@@ -1,6 +1,7 @@
 import {strFromU8, strToU8} from "fflate";
 import {compile} from "./model.js";
 import {finishUrdf} from "./cad.js";
+import {stageImportFloor, compileFloorModel} from "./import-floor.js";
 
 const meshError = /mesh volume is too small/i;
 const vertices = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
@@ -113,12 +114,19 @@ export function compileUrdf(engine, files, entry, progress) {
     if (estimatedLinks.size) {
       imported.notice += ` Estimated inertia for ${[...estimatedLinks].join(", ")}. Verify these before using torque results.`;
     }
-    if (!proxies) return {imported, model};
+    const floorAdded = stageImportFloor(imported, model);
+    if (!proxies) {
+      if (!floorAdded) return {imported, model};
+      progress("Adding a floor below the model…");
+      const grounded = compileFloorModel(engine, imported);
+      model.delete();
+      return {imported, model: grounded};
+    }
     for (const path of proxies) imported.files[path] = files[path];
     const {patched, count} = shellAssets(strFromU8(imported.files[imported.entry]));
     imported.files[imported.entry] = strToU8(patched);
     progress("Compiling the original meshes with shell inertia…");
-    const restored = compile(engine, imported.files, imported.entry);
+    const restored = floorAdded ? compileFloorModel(engine, imported) : compile(engine, imported.files, imported.entry);
     imported.notice += ` Applied shell inertia to ${count} mesh assets in one batch. Verify mass properties inferred from meshes before using torque results.`;
     model.delete();
     return {imported, model: restored};

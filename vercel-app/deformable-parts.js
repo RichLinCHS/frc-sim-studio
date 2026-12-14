@@ -1,0 +1,128 @@
+import {strToU8} from "fflate";
+import {partContacts} from "./compliance.js";
+import {modelDocuments} from "./model.js";
+
+function cylinderMesh(radius, halfLength, sides, segments, core) {
+  const vertices = [], pins = [], elements = [];
+  const stride = 1 + 2 * sides;
+  for (let layer = 0; layer <= segments; layer++) {
+    const z = -halfLength + 2 * halfLength * layer / segments;
+    pins.push(vertices.length);
+    vertices.push([0, 0, z]);
+    for (const scale of [core, 1]) {
+      for (let j = 0; j < sides; j++) {
+        const angle = 2 * Math.PI * j / sides;
+        if (scale === core) pins.push(vertices.length);
+        vertices.push([radius * scale * Math.cos(angle), radius * scale * Math.sin(angle), z]);
+      }
+    }
+  }
+  const triangles = [];
+  for (let j = 0; j < sides; j++) {
+    const a = 1 + j, b = 1 + (j + 1) % sides;
+    triangles.push([0, a, b], [a, a + sides, b + sides], [a, b + sides, b]);
+  }
+  function tetrahedron(ids) {
+    const [a, b, c, d] = ids.map(id => vertices[id]);
+    const u = b.map((value, i) => value - a[i]);
+    const v = c.map((value, i) => value - a[i]);
+    const w = d.map((value, i) => value - a[i]);
+    const determinant = u[0] * (v[1] * w[2] - v[2] * w[1]) -
+      u[1] * (v[0] * w[2] - v[2] * w[0]) + u[2] * (v[0] * w[1] - v[1] * w[0]);
+    if (determinant < 0) [ids[0], ids[1]] = [ids[1], ids[0]];
+    elements.push(...ids);
+  }
+  for (let layer = 0; layer < segments; layer++) {
+    for (const triangle of triangles) {
+      const [a, b, c] = [...triangle].sort((x, y) => x - y).map(i => i + layer * stride);
+      const A = a + stride, B = b + stride, C = c + stride;
+      tetrahedron([a, b, c, C]);
+      tetrahedron([a, b, B, C]);
+      tetrahedron([a, A, B, C]);
+    }
+  }
+  return {point: vertices.flat().map(value => Number(value.toFixed(8))).join(" "),
+    element: elements.join(" "), pins: pins.join(" ")};
+}
+
+export function deformableCylinders(model, body) {
+  return partContacts(model, body).colliders.filter(i => model.geom_type[i] === 5);
+}
+
+function addElement(parent, tag, attributes) {
+  const node = parent.appendChild(parent.ownerDocument.createElement(tag));
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  return node;
+}
+
+export function makeDeformable(engine, model, files, entry, body, foam) {
+  const cylinders = deformableCylinders(model, body);
+  if (!cylinders.length) throw Error("Add a cylindrical collision shape before making this part deformable.");
+  const docs = modelDocuments(files, entry);
+  const name = engine.mj_id2name(model, engine.mjtObj.mjOBJ_BODY.value, body);
+  let authored, bodyPath;
+  for (const [path, xml] of docs) {
+    const match = [...xml.querySelectorAll("body[name]")].find(node => node.getAttribute("name") === name);
+    if (match) { authored = match; bodyPath = path; break; }
+  }
+  if (!authored) throw Error("Could not match this part to a body in the model files.");
+  const authoredGeoms = [...authored.children].filter(node => node.tagName === "geom");
+  const all = partContacts(model, body).all;
+  const visuals = authoredGeoms.filter(node => node.getAttribute("type") === "mesh" &&
+    (authoredGeoms.length === 2 || /wheel|tire|tread|foam/i.test(
+      [node.getAttribute("name"), node.getAttribute("mesh")].join(" "))));
+  const changed = new Set([entry, bodyPath]);
+  for (const id of cylinders) {
+    const geomName = engine.mj_id2name(model, engine.mjtObj.mjOBJ_GEOM.value, id);
+    const ordinal = authoredGeoms.length === all.length ? authoredGeoms[all.indexOf(id)] : null;
+    const collider = authoredGeoms.find(node => node.getAttribute("name") === geomName)
+      || (ordinal && !ordinal.hasAttribute("name") ? ordinal : null);
+    if (!collider) throw Error("Could not match the cylinder to its editable XML geometry.");
+    const radius = model.geom_size[id * 3], half = model.geom_size[id * 3 + 1];
+    if (Math.min(radius, half) < .001) throw Error("Deformable cylinders need a radius and half-length of at least 1 mm.");
+    const core = foam ? .20 : .58;
+    const mesh = cylinderMesh(radius, half, foam ? 16 : 12, foam ? 7 : 1, core);
+    const mass = Number(collider.getAttribute("mass")) || (foam ? .22 : .055);
+    const flex = addElement(authored, "flexcomp", {
+      name: "frc_flex_" + name + "_" + id, type: "direct", dim: 3, radius: ".0004", mass: mass * .8,
+      rgba: foam ? ".95 .45 .07 1" : ".13 .25 .66 1",
+      pos: model.geom_pos.slice(id * 3, id * 3 + 3).join(" "),
+      quat: model.geom_quat.slice(id * 4, id * 4 + 4).join(" "),
+      point: mesh.point, element: mesh.element
+    });
+    addElement(flex, "elasticity", {young: foam ? 42000 : 160000, poisson: ".25", damping: ".002"});
+    addElement(flex, "contact", {contype: model.geom_contype[id], conaffinity: model.geom_conaffinity[id],
+      selfcollide: "none", condim: "3", friction: "1.1 .01 .001", solref: ".004 1", solimp: ".99 .999 .001 .5 2"});
+    addElement(flex, "pin", {id: mesh.pins});
+    for (const sibling of authoredGeoms) {
+      if (sibling !== collider && sibling.getAttribute("type") === "cylinder" &&
+          sibling.getAttribute("group") === "1" && sibling.getAttribute("size") === collider.getAttribute("size") &&
+          sibling.getAttribute("pos") === collider.getAttribute("pos")) visuals.push(sibling);
+    }
+    collider.setAttribute("contype", "0");
+    collider.setAttribute("conaffinity", "0");
+    collider.setAttribute("group", "3");
+    collider.setAttribute("rgba", "0 0 0 0");
+    collider.setAttribute("size", radius * core + " " + half);
+    if (collider.hasAttribute("mass")) collider.setAttribute("mass", mass * .2);
+    if (geomName) for (const [path, document] of docs) {
+      for (const pair of document.querySelectorAll("contact > pair")) {
+        if (pair.getAttribute("geom1") === geomName || pair.getAttribute("geom2") === geomName) {
+          pair.remove();
+          changed.add(path);
+        }
+      }
+    }
+  }
+  for (const geom of visuals) geom.setAttribute("group", "3");
+  const main = docs.get(entry);
+  const root = main.documentElement;
+  const option = root.querySelector(":scope > option") || addElement(root, "option", {});
+  option.setAttribute("integrator", "discrete");
+  const timestep = Number(option.getAttribute("timestep"));
+  option.setAttribute("timestep", timestep > 0 ? Math.min(timestep, .0005) : .0005);
+  const next = {...files};
+  const serializer = new XMLSerializer();
+  for (const path of changed) next[path] = strToU8(serializer.serializeToString(docs.get(path)));
+  return next;
+}
