@@ -3,7 +3,7 @@ import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {strFromU8, strToU8} from "fflate";
 import {loadEngine, compile, loadCompiled, saveZip, changeRatio, addKraken} from "./model.js";
 import {changeCompliance, contactProfiles, partContacts} from "./compliance.js";
-import {prepareUrdf, setJoint} from "./cad.js";
+import {prepareUrdf, jointEditParts, setJoint} from "./cad.js";
 import {mountImportPage} from "./import-page.js";
 import starter from "./starter.xml?raw";
 import "./style.css";
@@ -15,6 +15,7 @@ const ratioForm = byId("ratio-form");
 const KT = 7.09 / 366;
 let physics, model, data, files, entry, timestep, running = false;
 let jointMarkers = [];
+let editableParts = new Map();
 let drawn = [], drawGroup = new THREE.Group(), motors = [];
 const world = new THREE.Scene();
 world.background = new THREE.Color(0x111c2c);
@@ -127,10 +128,15 @@ function buildInputs() {
     byId("controls").append(card);
     return {name, setting, reading, slider};
   });
-  const cadNames = Array.from({length: model.nbody}, (_, i) =>
-    physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, i)).filter(name => name && name.startsWith("cad_"));
-  byId("cad-actions").hidden = !cadNames.length;
-  byId("cad-form").elements.part.replaceChildren(...cadNames.map(name => new Option(name, name)));
+  editableParts = jointEditParts(files, entry);
+  const partNames = [];
+  for (let i = 1; i < model.nbody; i++) {
+    const name = physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, i);
+    const authored = editableParts.get(name);
+    if (authored && authored.joints.length <= 1 && model.body_jntnum[i] <= 1) partNames.push(name);
+  }
+  byId("cad-actions").hidden = !partNames.length;
+  byId("cad-form").elements.part.replaceChildren(...partNames.map(name => new Option(name, name)));
   buildJointMarkers();
   const joints = Array.from({length: model.njnt}, (_, i) => model.jnt_type[i] === 3
     ? physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, i) : "").filter(Boolean);
@@ -366,6 +372,7 @@ function selectPart(name) {
   byId("part-name").textContent = name.replace(/^cad_\d+_/, "").replaceAll("_", " ");
   byId("part-motion").textContent = partDescription(name);
   byId("part-actions").hidden = !editable;
+  if (!editable) byId("part-motion").textContent += " · Joint editing unavailable for this body";
   byId("compliance-form").hidden = !partContacts(model, id).colliders.length;
   byId("compliance-status").textContent = "";
   byId("contact-profile").value = "";
@@ -507,21 +514,39 @@ function pickPart(event) {
   selectPart(name || null);
 }
 
+function partKind(id) {
+  return model.body_jntnum[id] ? ["free", "", "slide", "hinge"][model.jnt_type[model.body_jntadr[id]]] : "fixed";
+}
+
+function updateMotionFields() {
+  const e = byId("cad-form").elements;
+  for (const input of [e.axis, e.pivot]) {
+    input.disabled = !["hinge", "slide"].includes(e.kind.value);
+    input.closest("label").hidden = input.disabled;
+  }
+}
+
 function fillPartForm() {
   const e = byId("cad-form").elements;
-  const xml = new DOMParser().parseFromString(strFromU8(files[entry]), "application/xml");
-  const body = [...xml.querySelectorAll("body")].find(item => item.getAttribute("name") === e.part.value);
-  if (!body) return;
-  const joint = body.querySelector(":scope > joint");
-  e.kind.value = joint?.getAttribute("type") || (body.querySelector(":scope > freejoint") ? "free" : "fixed");
-  e.axis.value = joint?.getAttribute("axis") || "1 0 0";
-  e.pivot.value = joint?.getAttribute("pos") || "0 0 0";
-  e.mass.value = body.querySelector('geom[type="box"]').getAttribute("mass");
+  const id = partId(e.part.value);
+  if (id < 1) return;
+  const joint = model.body_jntnum[id] ? model.body_jntadr[id] : -1;
+  e.kind.value = partKind(id) || "hinge";
+  e.kind.querySelector('[value="free"]').disabled = model.body_parentid[id] !== 0;
+  e.axis.value = joint >= 0 && [2, 3].includes(model.jnt_type[joint])
+    ? model.jnt_axis.slice(joint * 3, joint * 3 + 3).join(" ") : "1 0 0";
+  e.pivot.value = joint >= 0 ? model.jnt_pos.slice(joint * 3, joint * 3 + 3).join(" ") : "0 0 0";
+  const proxy = e.part.value.startsWith("cad_") &&
+    editableParts.get(e.part.value)?.body.querySelector(':scope > geom[type="box"][mass]');
+  e.mass.disabled = !proxy;
+  e.mass.closest("label").hidden = !proxy;
+  e.mass.value = proxy?.getAttribute?.("mass") || "";
+  updateMotionFields();
 }
 
 function openPartForm(name) {
   const form = byId("cad-form");
-  if (name) form.elements.part.value = name;
+  if ([...form.elements.part.options].some(option => option.value === name)) form.elements.part.value = name;
   fillPartForm();
   byId("cad-error").textContent = "";
   byId("cad-part").showModal();
@@ -541,7 +566,7 @@ byId("keep-part-fixed").onclick = () => {
     if (!selectedPart) return;
     byId("cad-form").elements.part.value = selectedPart;
     fillPartForm();
-    const next = setJoint(files, entry, selectedPart, "fixed", "", "",
+    const next = setJoint(files, entry, selectedPart, partKind(partId(selectedPart)), "fixed", "", "",
       Number(byId("cad-form").elements.mass.value));
     openProject(next, entry, byId("title").textContent, true);
     message("The selected part is now fixed.");
@@ -549,17 +574,19 @@ byId("keep-part-fixed").onclick = () => {
 };
 byId("edit-part").onclick = () => openPartForm(selectedPart);
 byId("cad-form").elements.part.onchange = fillPartForm;
+byId("cad-form").elements.kind.onchange = updateMotionFields;
 byId("cancel-cad").onclick = () => byId("cad-part").close();
 byId("cad-form").onsubmit = event => {
   event.preventDefault();
   try {
     const e = event.currentTarget.elements;
-    const next = setJoint(files, entry, e.part.value, e.kind.value,
+    const name = e.part.value, kind = e.kind.value;
+    const next = setJoint(files, entry, name, partKind(partId(name)), kind,
       e.axis.value, e.pivot.value, Number(e.mass.value));
     openProject(next, entry, byId("title").textContent, true);
-    selectPart(e.part.value);
+    selectPart(name);
     byId("cad-part").close();
-    message(e.kind.value === "hinge" ? "Hinge added. Add a Kraken to drive it." : "Part motion applied. Press Run to test.");
+    message("Part motion applied. Press Run to test.");
   } catch (error) { byId("cad-error").textContent = String(error); }
 };
 byId("add-motor").onclick = () => {

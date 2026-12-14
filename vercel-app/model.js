@@ -96,3 +96,21 @@ export function addKraken(files, entry, shaft, name, reduction, currentLimit) {
   for (const [key, value] of Object.entries(attributes)) motor.setAttribute(key, value);
   return {...files, [entry]: strToU8(new XMLSerializer().serializeToString(xml))};
 }
+
+export function modelDocuments(files, entry) {
+  const parser = new DOMParser();
+  const documents = new Map();
+  const base = entry.split("/").slice(0, -1).join("/");
+  function visit(path) {
+    if (!Object.hasOwn(files, path) || documents.has(path)) return;
+    const xml = parser.parseFromString(strFromU8(files[path]), "application/xml");
+    documents.set(path, xml);
+    for (const include of xml.querySelectorAll("include[file]")) {
+      const requested = include.getAttribute("file").replace(/^\.\//, "");
+      const relative = base ? base + "/" + requested : requested;
+      visit(Object.hasOwn(files, relative) ? relative : requested);
+    }
+  }
+  visit(entry);
+  return documents;
+}

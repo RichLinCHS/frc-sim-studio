@@ -1,4 +1,5 @@
-import {strFromU8, strToU8} from "fflate";
+import {strToU8} from "fflate";
+import {modelDocuments} from "./model.js";
 
 export const contactProfiles = {
   firm: {solref: [.004, 1], solimp: [.98, .999, .001, .5, 2]},
@@ -25,27 +26,9 @@ export function partContacts(model, body) {
   return {all, colliders, pairs};
 }
 
-function contactDocuments(files, entry) {
-  const parser = new DOMParser();
-  const documents = new Map();
-  const base = entry.split("/").slice(0, -1).join("/");
-  function visit(path) {
-    if (!Object.hasOwn(files, path) || documents.has(path)) return;
-    const xml = parser.parseFromString(strFromU8(files[path]), "application/xml");
-    documents.set(path, xml);
-    for (const include of xml.querySelectorAll("include[file]")) {
-      const requested = include.getAttribute("file").replace(/^\.\//, "");
-      const relative = base ? base + "/" + requested : requested;
-      visit(Object.hasOwn(files, relative) ? relative : requested);
-    }
-  }
-  visit(entry);
-  return documents;
-}
-
 export function changeCompliance(engine, model, files, entry, body, profile) {
   const {all, colliders, pairs} = partContacts(model, body);
-  const documents = contactDocuments(files, entry);
+  const documents = modelDocuments(files, entry);
   const name = (type, id) => engine.mj_id2name(model, engine.mjtObj[type].value, id);
   const bodyName = name("mjOBJ_BODY", body);
   const authored = new Map();

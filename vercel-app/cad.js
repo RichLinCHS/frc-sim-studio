@@ -2,7 +2,7 @@ import {STLLoader} from "three/addons/loaders/STLLoader.js";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {OBJLoader} from "three/addons/loaders/OBJLoader.js";
 import {strFromU8, strToU8} from "fflate";
-import {entryFile} from "./model.js";
+import {entryFile, modelDocuments} from "./model.js";
 
 const baseName = path => path.split("/").at(-1);
 const stem = path => baseName(path).replace(/\.[^.]+$/, "");
@@ -177,31 +177,70 @@ export async function importProject(engine, files, units, stepReader, chosenEntr
   return buildCadScene(parts);
 }
 
-export function setJoint(files, entry, name, kind, axis, pivot, mass) {
-  const xml = new DOMParser().parseFromString(strFromU8(files[entry]), "application/xml");
-  const body = [...xml.querySelectorAll("body")].find(item => item.getAttribute("name") === name);
-  if (!body || !name.startsWith("cad_")) throw Error("Select a part from a geometry import.");
+
+export function jointEditParts(files, entry) {
+  const parts = new Map();
+  for (const [path, xml] of modelDocuments(files, entry)) {
+    for (const body of xml.querySelectorAll("body[name]")) {
+      const joints = [...body.children].filter(item => ["joint", "freejoint"].includes(item.tagName));
+      parts.set(body.getAttribute("name"), {path, body, joints});
+    }
+  }
+  return parts;
+}
+
+export function setJoint(files, entry, name, current, kind, axis, pivot, mass) {
+  const {path, body, joints} = jointEditParts(files, entry).get(name) || {};
+  if (!body || joints.length > 1) throw Error("Choose a part with at most one joint.");
   if (!["fixed", "hinge", "slide", "free"].includes(kind)) throw Error("Choose a valid joint.");
-  if (!Number.isFinite(mass) || mass <= 0) throw Error("Enter a positive mass.");
-  const numbers = text => text.trim().split(/[\s,]+/).map(Number);
-  const a = numbers(axis), p = numbers(pivot);
-  if (["hinge", "slide"].includes(kind) &&
-      (a.length !== 3 || p.length !== 3 || ![...a,...p].every(Number.isFinite) || Math.hypot(...a) < 1e-9)) {
-    throw Error("Enter a nonzero axis and a three-number local pivot.");
+  if (kind === "free" && body.parentElement.closest("body")) {
+    throw Error("Free fall requires a top-level body. Choose a hinge, slider, or fixed connection.");
   }
-  const jointName = name + "_joint";
-  if (kind !== "hinge" && [...xml.querySelectorAll("actuator > *, equality > joint")].some(item =>
-    ["joint", "joint1", "joint2"].some(key => item.getAttribute(key) === jointName))) {
-    throw Error("The joint is used by a motor or transmission. Keep it a hinge.");
+  const xml = body.ownerDocument;
+  const proxy = name.startsWith("cad_") && body.querySelector(':scope > geom[type="box"][mass]');
+  if (proxy) {
+    if (!Number.isFinite(mass) || mass <= 0) throw Error("Enter a positive mass.");
+    proxy.setAttribute("mass", mass);
   }
-  [...body.children].filter(item => item.tagName === "joint" || item.tagName === "freejoint").forEach(item => item.remove());
-  body.querySelector('geom[type="box"]').setAttribute("mass", mass);
-  if (kind === "free") {
-    body.prepend(xml.createElement("freejoint"));
-  } else if (kind !== "fixed") {
-    const joint = xml.createElement("joint");
-    for (const [key, value] of Object.entries({name:jointName,type:kind,axis:a.join(" "),pos:p.join(" "),damping:".02"})) joint.setAttribute(key,value);
-    body.prepend(joint);
+  const existing = joints[0];
+  const originalName = existing?.getAttribute("name");
+  if (originalName && current !== kind) {
+    for (const document of modelDocuments(files, entry).values()) {
+      if ([...document.querySelectorAll("[joint], [joint1], [joint2]")].some(item =>
+        ["joint", "joint1", "joint2"].some(key => item.getAttribute(key) === originalName))) {
+        throw Error("This joint is linked to a motor, transmission, or other constraint. Its type must stay the same while that link exists.");
+      }
+    }
   }
-  return {...files, [entry]: strToU8(new XMLSerializer().serializeToString(xml))};
+  if (kind === "fixed") {
+    existing?.remove();
+  } else if (kind === "free") {
+    if (current !== "free") {
+      existing?.remove();
+      const joint = xml.createElement("freejoint");
+      if (originalName) joint.setAttribute("name", originalName);
+      body.prepend(joint);
+    }
+  } else {
+    const numbers = text => text.trim().split(/[\s,]+/).map(Number);
+    const a = numbers(axis), p = numbers(pivot);
+    if (a.length !== 3 || p.length !== 3 || ![...a, ...p].every(Number.isFinite) || Math.hypot(...a) < 1e-9) {
+      throw Error("Enter a nonzero axis and a three-number local pivot.");
+    }
+    const joint = existing?.tagName === "joint" ? existing : xml.createElement("joint");
+    if (joint !== existing) {
+      existing?.remove();
+      body.prepend(joint);
+      joint.setAttribute("damping", ".02");
+    }
+    if (current !== kind) {
+      for (const attr of ["range", "ref", "springref", "actuatorfrcrange", "actuatorfrclimited"]) joint.removeAttribute(attr);
+      joint.setAttribute("limited", "false");
+    }
+    joint.setAttribute("name", originalName || name + "_joint");
+    joint.setAttribute("type", kind);
+    joint.setAttribute("axis", a.join(" "));
+    joint.setAttribute("pos", p.join(" "));
+  }
+  return {...files, [path]: strToU8(new XMLSerializer().serializeToString(xml))};
 }
