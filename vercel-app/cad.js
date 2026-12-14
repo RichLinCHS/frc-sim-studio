@@ -2,7 +2,7 @@ import {STLLoader} from "three/addons/loaders/STLLoader.js";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {OBJLoader} from "three/addons/loaders/OBJLoader.js";
 import {strFromU8, strToU8} from "fflate";
-import {compile, entryFile} from "./model.js";
+import {entryFile} from "./model.js";
 
 const baseName = path => path.split("/").at(-1);
 const stem = path => baseName(path).replace(/\.[^.]+$/, "");
@@ -118,7 +118,7 @@ function buildCadScene(parts) {
   return {files, entry: "scene.xml", notice: `Imported ${parts.length} part(s). Add a hinge, slide, or free body to test motion. Each part has a 1 kg starting mass and a box collision proxy.`};
 }
 
-async function convertUrdf(engine, files, path) {
+export function prepareUrdf(files, path) {
   const xml = new DOMParser().parseFromString(strFromU8(files[path]), "application/xml");
   const root = xml.documentElement;
   if (root.tagName !== "robot" || xml.querySelector("parsererror")) throw Error("The URDF is invalid.");
@@ -139,30 +139,29 @@ async function convertUrdf(engine, files, path) {
     mesh.setAttribute("filename", found);
   }
   const normalized = {...files, "source.urdf": strToU8(new XMLSerializer().serializeToString(xml))};
-  const model = compile(engine, normalized, "source.urdf");
-  try {
-    if (!engine.mj_saveLastXML("/converted.xml", model)) throw Error("MuJoCo could not convert the URDF.");
-    const converted = new Uint8Array(engine.FS.readFile("/converted.xml"));
-    engine.FS.unlink("/converted.xml");
-    delete normalized["source.urdf"];
-    delete normalized[path];
-    normalized["scene.xml"] = converted;
-    return {files: normalized, entry: "scene.xml", notice: `Imported URDF with ${model.njnt} joints. Assign motors to the joints you want to drive.`};
-  } finally {
-    model.delete();
-  }
+  return normalized;
+}
+
+export function finishUrdf(engine, normalized, path, model) {
+  if (!engine.mj_saveLastXML("/converted.xml", model)) throw Error("MuJoCo could not convert the URDF.");
+  const converted = new Uint8Array(engine.FS.readFile("/converted.xml"));
+  engine.FS.unlink("/converted.xml");
+  delete normalized["source.urdf"];
+  delete normalized[path];
+  normalized["scene.xml"] = converted;
+  return {files: normalized, entry: "scene.xml", notice: `Imported URDF with ${model.njnt} joints. Assign motors to the joints you want to drive.`};
 }
 
 export async function importProject(engine, files, units, stepReader, chosenEntry) {
   const names = Object.keys(files);
   const urdfs = names.filter(name => /\.urdf$/i.test(name));
   if (chosenEntry && !Object.hasOwn(files, chosenEntry)) throw Error("The selected model file is missing.");
-  if (chosenEntry && /\.urdf$/i.test(chosenEntry)) return convertUrdf(engine, files, chosenEntry);
+  if (chosenEntry && /\.urdf$/i.test(chosenEntry)) throw Error("Prepare the URDF on the import page.");
   if (chosenEntry || names.some(name => /(?:^|\/)scene\.xml$/i.test(name)) ||
       (!urdfs.length && names.some(name => /\.xml$/i.test(name)))) {
     return {files, entry: chosenEntry || entryFile(files), notice: "MuJoCo project loaded."};
   }
-  if (urdfs.length === 1) return convertUrdf(engine, files, urdfs[0]);
+  if (urdfs.length === 1) throw Error("Select the URDF on the import page.");
   if (urdfs.length > 1) throw Error("Choose the main URDF assembly.");
   const paths = Object.keys(files).filter(name => CAD.test(name));
   if (!paths.length) throw Error("Choose MJCF, URDF, STEP, IGES, STL, OBJ, GLB, or a ZIP containing one of these exports.");

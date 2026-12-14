@@ -2,6 +2,7 @@ import loadMujoco from "@mujoco/mujoco";
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 
 export const loadEngine = loadMujoco;
+export const MAX_IMPORT_BYTES = 100 * 1024 * 1024;
 export function entryFile(files) {
   const paths = Object.keys(files).filter(name => /\.xml$/i.test(name));
   const preferred = paths.filter(name => /(?:^|\/)(scene|Intake-compliant-wheels|Intake-CAD-drivetrain)\.xml$/.test(name));
@@ -11,7 +12,7 @@ export function entryFile(files) {
 }
 
 export function unpack(bytes, name) {
-  if (bytes.byteLength > 80_000_000) throw Error("Choose a model under 80 MB.");
+  if (bytes.byteLength > MAX_IMPORT_BYTES) throw Error("Choose a model under 100 MiB.");
   const files = /\.(?:zip|mjz)$/i.test(name) ? unzipSync(bytes, {
     filter: item => !item.name.endsWith("/") && /\.(?:xml|urdf|step|stp|igs|iges|stl|obj|glb|msh|png|jpg|jpeg|hfield|bin|mtl)$/i.test(item.name)
   }) : {[name]: bytes};
@@ -28,6 +29,16 @@ export function compile(engine, files, entry) {
   try {
     for (const [path, value] of Object.entries(files)) vfs.addBuffer(path, value);
     return engine.MjModel.from_xml_path(entry, vfs);
+  } finally {
+    vfs.delete();
+  }
+}
+
+export function loadCompiled(engine, bytes) {
+  const vfs = new engine.MjVFS();
+  try {
+    vfs.addBuffer("import.mjb", bytes);
+    return engine.MjModel.from_binary_path("import.mjb", vfs);
   } finally {
     vfs.delete();
   }

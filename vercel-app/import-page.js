@@ -1,5 +1,5 @@
 import {strFromU8} from "fflate";
-import {unpack} from "./model.js";
+import {unpack, MAX_IMPORT_BYTES} from "./model.js";
 
 const geometry = /\.(?:step|stp|igs|iges|stl|obj|glb)$/i;
 const modelFile = /\.(?:xml|urdf)$/i;
@@ -107,6 +107,7 @@ export function mountImportPage({open, pause, ready}) {
   const batches = new Map();
   let busy = false;
   let inspection = null;
+  let currentImport = null;
 
   function announce(text, error = false) {
     status.textContent = text;
@@ -206,7 +207,7 @@ export function mountImportPage({open, pause, ready}) {
       if (!supported.test(file.name)) { issues.push(file.name + " is not a supported file."); continue; }
       if (batches.has(file.name)) { issues.push(file.name + " is already on the list."); continue; }
       try {
-        if (file.size > 80_000_000) throw Error("Choose a file under 80 MB.");
+        if (file.size > MAX_IMPORT_BYTES) throw Error("Choose a file under 100 MiB.");
         const files = unpack(new Uint8Array(await file.arrayBuffer()), file.name);
         const paths = Object.keys(files);
         if (!paths.length) throw Error("No supported model or mesh files were found.");
@@ -255,20 +256,26 @@ export function mountImportPage({open, pause, ready}) {
   });
   get("clear-import").onclick = () => { batches.clear(); announce(""); render(); };
   entry.onchange = displayGuidance;
+  get("cancel-import").onclick = () => currentImport?.abort();
   get("import-run").onclick = async () => {
     if (busy || get("import-run").disabled) return;
     if (!ready()) { announce("The simulator is still loading. Try again in a moment."); return; }
     const chosen = entry.value || null;
     const title = basename(chosen || batches.keys().next().value).replace(/\.[^.]+$/, "");
     setBusy(true);
-    announce("Opening model…");
+    currentImport = new AbortController();
+    get("cancel-import").hidden = false;
+    announce("Opening model… Large assemblies may take a while.");
     try {
-      await open(inspection.files, chosen, get("mesh-units").value, title);
+      await open(inspection.files, chosen, get("mesh-units").value, title, announce, currentImport.signal);
       location.hash = "";
       announce("");
     } catch (error) {
-      announce(error.message || String(error), true);
+      if (error.name === "AbortError") announce("Import cancelled. Your files are still here.");
+      else announce(error.message || String(error), true);
     } finally {
+      currentImport = null;
+      get("cancel-import").hidden = true;
       setBusy(false);
     }
   };

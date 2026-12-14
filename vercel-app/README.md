@@ -47,3 +47,8 @@ The import page explains which files to add for each workflow. After a URDF or
 MJCF is selected, it checks referenced meshes, textures and includes and lists
 missing filenames. Add an included XML to reveal any dependencies inside it.
 The Open in simulator button becomes available once the required files are present.
+
+The import runs in a background worker and shows stages for CAD conversion,
+MuJoCo compilation, and drawing the result. Use Cancel import to stop the
+background work while keeping the selected files. The compiled model is
+passed to the viewer so a URDF does not have to be compiled a second time.

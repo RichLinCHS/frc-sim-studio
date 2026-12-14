@@ -1,8 +1,8 @@
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {strFromU8, strToU8} from "fflate";
-import {loadEngine, compile, saveZip, changeRatio, addKraken} from "./model.js";
-import {importProject, setJoint} from "./cad.js";
+import {loadEngine, compile, loadCompiled, saveZip, changeRatio, addKraken} from "./model.js";
+import {prepareUrdf, setJoint} from "./cad.js";
 import {mountImportPage} from "./import-page.js";
 import starter from "./starter.xml?raw";
 import "./style.css";
@@ -145,9 +145,9 @@ function pause() {
   byId("run").textContent = "Run";
 }
 
-function openProject(nextFiles, nextEntry, label, preserveCamera = false) {
+function openProject(nextFiles, nextEntry, label, preserveCamera = false, compiledModel = null) {
   const previousPart = preserveCamera ? selectedPart : null;
-  const candidate = compile(physics, nextFiles, nextEntry);
+  const candidate = compiledModel || compile(physics, nextFiles, nextEntry);
   pause();
   if (model) {
     data.delete();
@@ -230,12 +230,38 @@ byId("reset").onclick = () => {
   carry = 0;
   syncPose();
 };
+function compileInBackground(files, entry, units, progress, signal) {
+  return new Promise((resolve, reject) => {
+    const urdf = !!entry && /\.urdf$/i.test(entry);
+    const prepared = urdf ? prepareUrdf(files, entry) : files;
+    const worker = new Worker(new URL("./import-worker.js", import.meta.url), {type: "module"});
+    const complete = (callback, value) => {
+      worker.terminate();
+      signal.removeEventListener("abort", cancel);
+      callback(value);
+    };
+    const cancel = () => complete(reject, new DOMException("Import cancelled", "AbortError"));
+    if (signal.aborted) { cancel(); return; }
+    signal.addEventListener("abort", cancel, {once: true});
+    worker.onmessage = ({data}) => {
+      if (data.stage) progress(data.stage);
+      else if (data.error) complete(reject, new Error(data.error));
+      else complete(resolve, data);
+    };
+    worker.onerror = event => complete(reject, new Error(event.message || "The import worker stopped."));
+    worker.postMessage({files: prepared, entry, units, urdf});
+  });
+}
+
 mountImportPage({
   ready: () => !!physics,
   pause,
-  async open(files, entry, units, label) {
-    const imported = await importProject(physics, files, units, undefined, entry);
-    openProject(imported.files, imported.entry, label);
+  async open(files, entry, units, label, progress, signal) {
+    const {imported, binary} = await compileInBackground(files, entry, units, progress, signal);
+    progress("Drawing the model…");
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (signal.aborted) throw new DOMException("Import cancelled", "AbortError");
+    openProject(imported.files, imported.entry, label, false, loadCompiled(physics, binary));
     message(imported.notice);
   },
 });
