@@ -42,3 +42,8 @@ remove individual entries. Add the URDF or MJCF and any meshes or XML includes
 it depends on. Select the main model if there are several. Standalone geometry
 can be imported together as parts of one scene. Existing project ZIPs still
 open through the same page. All files are read on your device.
+
+The import page explains which files to add for each workflow. After a URDF or
+MJCF is selected, it checks referenced meshes, textures and includes and lists
+missing filenames. Add an included XML to reveal any dependencies inside it.
+The Open in simulator button becomes available once the required files are present.

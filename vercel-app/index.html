@@ -29,7 +29,18 @@
       <h2 id="import-settings-heading">Model setup</h2>
       <label>Main model<select id="import-entry" disabled></select></label>
       <label id="import-units-label" hidden>STL and OBJ export units<select id="mesh-units" aria-label="STL and OBJ units"><option value="m">Meters</option><option value="mm">Millimeters</option><option value="in">Inches</option></select></label>
-      <p id="import-guidance">Add a MuJoCo project, an Onshape URDF with its meshes, or one or more CAD files.</p>
+      <div id="import-requirements">
+  <h3>What files do I need?</h3>
+  <dl>
+    <dt>Onshape assembly with joints</dt><dd>Add the URDF ZIP, or the .urdf file and its mesh files.</dd>
+    <dt>Existing MuJoCo project</dt><dd>Add the project ZIP, or the main .xml file and its meshes and included XML files.</dd>
+    <dt>CAD geometry</dt><dd>Add STEP, IGES, STL, OBJ, or GLB files. You’ll assign motion in the simulator.</dd>
+  </dl>
+</div>
+<p id="import-guidance"></p>
+<div id="dependency-heading" hidden><h3>Required files</h3></div>
+<p id="dependency-summary" role="status" aria-live="polite"></p>
+<ul id="dependency-list" aria-label="Missing files" hidden></ul>
       <button id="import-run" class="primary" type="button" disabled>Open in simulator</button>
       <p id="import-status" role="status" aria-live="polite"></p>
     </section>

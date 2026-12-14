@@ -27,3 +27,13 @@ dialog::backdrop{background:#080c15bf}.section-head{display:flex;justify-content
 .import-settings label{display:grid;gap:5px;margin-bottom:10px}.import-settings select{max-width:100%}
 #import-status{overflow-wrap:anywhere;margin-bottom:0}#import-status.error{color:#ffad9d}
 @media(max-width:730px){.import-layout{grid-template-columns:1fr}.import-title{gap:6px}.import-title button{font-size:13px}.drop-zone{padding:16px 10px}}
+#import-requirements h3,#dependency-heading h3{font-size:14px;margin:10px 0 6px}
+#import-requirements dl{margin:0 0 12px}
+#import-requirements dt{font-weight:650;font-size:13px;margin-top:8px}
+#import-requirements dd{margin:3px 0 0;color:var(--ink);font-size:13px}
+#dependency-summary{font-size:13px;color:var(--mint);margin:5px 0 10px}
+#dependency-summary:empty,#dependency-list:empty,#import-guidance:empty{display:none}
+#dependency-summary.missing{color:#ffbaad}
+#dependency-list{list-style:none;margin:0 0 10px;padding:0}
+#dependency-list li{display:grid;gap:2px;border-top:1px solid var(--line);padding:6px 0;overflow-wrap:anywhere}
+#dependency-list small{color:var(--ink)}
