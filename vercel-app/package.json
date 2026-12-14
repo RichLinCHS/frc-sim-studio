@@ -1,1 +1,1 @@
-{"name":"frc-sim-studio-web","private":true,"type":"module","scripts":{"dev":"vite","build":"vite build"},"dependencies":{"@mujoco/mujoco":"4.1.0","three":"0.187.0","fflate":"0.8.2"},"devDependencies":{"vite":"7.2.7"}}
+{"name":"frc-sim-studio-web","private":true,"type":"module","scripts":{"dev":"vite","build":"vite build"},"dependencies":{"@mujoco/mujoco":"4.1.0","@sunbox/occt-import-js":"0.0.28","fflate":"0.8.2","three":"0.187.0"},"devDependencies":{"vite":"7.2.7"}}

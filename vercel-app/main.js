@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {strFromU8, strToU8} from "fflate";
-import {loadEngine, unpack, entryFile, compile, saveZip, changeRatio, addKraken} from "./model.js";
+import {loadEngine, unpack, compile, saveZip, changeRatio, addKraken} from "./model.js";
+import {importProject, setJoint} from "./cad.js";
 import starter from "./starter.xml?raw";
 import "./style.css";
 
@@ -115,6 +116,10 @@ function buildInputs() {
     byId("controls").append(card);
     return {name, setting, reading, slider};
   });
+  const cadNames = Array.from({length: model.nbody}, (_, i) =>
+    physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, i)).filter(name => name && name.startsWith("cad_"));
+  byId("cad-actions").hidden = !cadNames.length;
+  byId("cad-form").elements.part.replaceChildren(...cadNames.map(name => new Option(name, name)));
   const joints = Array.from({length: model.njnt}, (_, i) => model.jnt_type[i] === 3
     ? physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, i) : "").filter(Boolean);
   for (const select of [ratioForm.elements.driver, ratioForm.elements.driven]) {
@@ -224,8 +229,9 @@ byId("open").onchange = async event => {
   try {
     message("Compiling model…");
     const next = unpack(new Uint8Array(await file.arrayBuffer()), file.name);
-    openProject(next, entryFile(next), file.name.replace(/\.[^.]+$/, ""));
-    message("Model loaded. Set a control and press Run.");
+    const imported = await importProject(physics, next, byId("mesh-units").value);
+    openProject(imported.files, imported.entry, file.name.replace(/\.[^.]+$/, ""));
+    message(imported.notice);
   } catch (error) { message(String(error), true); }
   finally { event.target.value = ""; }
 };
@@ -248,6 +254,22 @@ ratioForm.onsubmit = event => {
   } catch (error) { message(String(error), true); }
 };
 
+byId("edit-part").onclick = () => {
+  byId("cad-error").textContent = "";
+  byId("cad-part").showModal();
+};
+byId("cancel-cad").onclick = () => byId("cad-part").close();
+byId("cad-form").onsubmit = event => {
+  event.preventDefault();
+  try {
+    const e = event.currentTarget.elements;
+    const next = setJoint(files, entry, e.part.value, e.kind.value,
+      e.axis.value, e.pivot.value, Number(e.mass.value));
+    openProject(next, entry, byId("title").textContent, true);
+    byId("cad-part").close();
+    message(e.kind.value === "hinge" ? "Hinge added. Add a Kraken to drive it." : "Part motion applied. Press Run to test.");
+  } catch (error) { byId("cad-error").textContent = String(error); }
+};
 byId("add-motor").onclick = () => {
   byId("motor-error").textContent = "";
   byId("motor").showModal();

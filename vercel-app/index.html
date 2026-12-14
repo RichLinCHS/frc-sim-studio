@@ -1,11 +1,20 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>FRC Sim Studio</title></head>
-<body><header><strong>FRC Sim Studio</strong><div><button id="starter">Starter model</button><label class="upload">Open project<input id="open" type="file" accept=".zip,.mjz,.xml" hidden></label><button id="save">Save ZIP</button></div></header>
+<body><header><strong>FRC Sim Studio</strong><div><button id="starter">Starter model</button><label class="upload">Open project<input id="open" type="file" accept=".zip,.mjz,.xml,.urdf,.step,.stp,.igs,.iges,.obj,.stl,.glb" hidden></label><button id="save">Save ZIP</button></div></header>
 <main><h1 id="title">Single roller</h1><div class="layout"><section class="panel view">
 <div id="canvas"></div><div class="transport"><button id="run" class="primary">Run</button><button id="reset">Reset</button><span id="time">0.00 s</span></div></section>
-<aside class="panel"><div class="section-head"><h2>Motor controls</h2><button id="add-motor">Add Kraken</button></div><div id="controls"></div><h2>Transmission</h2><div id="stages"></div>
+<aside class="panel"><div id="cad-actions" hidden><button id="edit-part">Set part motion</button></div><div class="section-head"><h2>Motor controls</h2><button id="add-motor">Add Kraken</button></div><div id="controls"></div><h2>Transmission</h2><div id="stages"></div>
 <form id="ratio-form"><div class="pair"><label>Driver<select name="driver"></select></label><span>:</span><label>Driven<select name="driven"></select></label></div>
 <label>Driver : driven ratio<input name="ratio" placeholder="16:32" value="1:1" required></label>
 <label class="inline"><input type="checkbox" name="reverse" checked> Reverse direction</label><button id="apply" class="primary">Apply ratio</button></form>
 <p id="status" role="status"></p></aside></div>
-<p class="hint">Open an MJCF project ZIP from FRC Sim Studio. Files are loaded on this device.</p></main><dialog id="motor"><form id="motor-form"><h2>Add Kraken X60</h2><label>Output shaft<select name="shaft" required></select></label><label>Motor name<input name="name" value="Kraken_new" required></label><label>Motor turns per shaft turn<input name="reduction" type="number" min=".001" step="any" value="3" required></label><label>Motor current limit (A)<input name="limit" type="number" min=".1" max="366" step="any" value="40" required></label><p id="motor-error" role="alert"></p><div><button type="button" id="cancel-motor">Cancel</button> <button class="primary">Add motor</button></div></form></dialog><script type="module" src="/main.js"></script></body></html>
+<p class="hint">Open an existing project ZIP or an Onshape export. For STL and OBJ, choose the export units. <select id="mesh-units" aria-label="STL and OBJ units"><option value="m">Meters</option><option value="mm">Millimeters</option><option value="in">Inches</option></select></p></main><dialog id="motor"><form id="motor-form"><h2>Add Kraken X60</h2><label>Output shaft<select name="shaft" required></select></label><label>Motor name<input name="name" value="Kraken_new" required></label><label>Motor turns per shaft turn<input name="reduction" type="number" min=".001" step="any" value="3" required></label><label>Motor current limit (A)<input name="limit" type="number" min=".1" max="366" step="any" value="40" required></label><p id="motor-error" role="alert"></p><div><button type="button" id="cancel-motor">Cancel</button> <button class="primary">Add motor</button></div></form></dialog><dialog id="cad-part"><form id="cad-form">
+<h2>Set part motion</h2>
+<label>Part<select name="part" required></select></label>
+<label>Motion<select name="kind"><option value="hinge">Hinge</option><option value="slide">Slide</option><option value="free">Free fall</option><option value="fixed">Fixed</option></select></label>
+<label>Local axis X Y Z<input name="axis" value="1 0 0" required></label>
+<label>Local pivot in meters<input name="pivot" value="0 0 0" required></label>
+<label>Mass (kg)<input name="mass" type="number" min=".001" step="any" value="1" required></label>
+<p id="cad-error" role="alert"></p><div><button id="cancel-cad" type="button">Cancel</button> <button class="primary">Apply</button></div>
+</form></dialog>
+<script type="module" src="/main.js"></script></body></html>

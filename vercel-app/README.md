@@ -15,3 +15,14 @@ actuator controls, basic telemetry, adding a Kraken, editing signed shaft
 ratios, and exporting ZIPs. CAD conversion, STL reduction, the torque sweep,
 and the visible foam deformation viewer remain in the local app. The imported
 MuJoCo scene still uses its authored compliant contacts.
+
+## Import from Onshape
+
+Use Open project for MJCF or its project ZIP as before. A URDF ZIP keeps
+its authored joints and meshes. STEP, IGES, OBJ, STL and GLB open locally
+as geometry. For STL and OBJ, choose the units used for the Onshape export.
+Geometry imports create fixed parts first. Use Set part motion to choose
+a hinge, slide or free body and enter mass, the local axis and the local
+pivot if needed. Add a Kraken and set its voltage to drive a hinge.
+Geometry imports use box contact proxies and start with a 1 kg mass per
+part. They do not infer Onshape mates, belts, or gear ratios from geometry.

@@ -1,0 +1,5 @@
+Onshape STEP and IGES import uses the unmodified @sunbox/occt-import-js 0.0.28 distribution.
+Source and build instructions: https://github.com/SunboX/occt-import-js/tree/v0.0.28
+Package with corresponding source, build instructions, and WASM:
+https://registry.npmjs.org/@sunbox/occt-import-js/-/occt-import-js-0.0.28.tgz
+Open CASCADE upstream source: https://github.com/Open-Cascade-SAS/OCCT

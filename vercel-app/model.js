@@ -13,7 +13,7 @@ export function entryFile(files) {
 export function unpack(bytes, name) {
   if (bytes.byteLength > 80_000_000) throw Error("Choose a model under 80 MB.");
   const files = /\.(?:zip|mjz)$/i.test(name) ? unzipSync(bytes, {
-    filter: item => !item.name.endsWith("/") && /\.(?:xml|stl|obj|msh|png|jpg|jpeg|hfield|bin)$/i.test(item.name)
+    filter: item => !item.name.endsWith("/") && /\.(?:xml|urdf|step|stp|igs|iges|stl|obj|glb|msh|png|jpg|jpeg|hfield|bin)$/i.test(item.name)
   }) : {[name]: bytes};
   for (const path of Object.keys(files)) {
     if (path.split("/").includes("..") || path.includes("\\") || path.startsWith("/") || path.includes(":")) {
