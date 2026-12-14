@@ -2,6 +2,7 @@ import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {strFromU8, strToU8} from "fflate";
 import {loadEngine, compile, loadCompiled, saveZip, changeRatio, addKraken} from "./model.js";
+import {changeCompliance, contactProfiles, partContacts} from "./compliance.js";
 import {prepareUrdf, setJoint} from "./cad.js";
 import {mountImportPage} from "./import-page.js";
 import starter from "./starter.xml?raw";
@@ -365,7 +366,24 @@ function selectPart(name) {
   byId("part-name").textContent = name.replace(/^cad_\d+_/, "").replaceAll("_", " ");
   byId("part-motion").textContent = partDescription(name);
   byId("part-actions").hidden = !editable;
+  byId("compliance-form").hidden = !partContacts(model, id).colliders.length;
+  byId("compliance-status").textContent = "";
+  byId("contact-profile").value = "";
 }
+
+byId("compliance-form").onsubmit = event => {
+  event.preventDefault();
+  const profile = contactProfiles[byId("contact-profile").value];
+  if (!selectedPart || !profile) return;
+  try {
+    files = changeCompliance(physics, model, files, entry, partId(selectedPart), profile);
+    physics.mj_forward(model, data);
+    needsRender = true;
+    byId("compliance-status").textContent = "Applied. Use Save ZIP to keep this setting.";
+  } catch (error) {
+    byId("compliance-status").textContent = error.message;
+  }
+};
 
 function setSelectionMode(enabled) {
   if (enabled && foamMode) setFoamMode(false);

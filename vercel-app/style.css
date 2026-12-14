@@ -46,3 +46,4 @@ dialog::backdrop{background:#080c15bf}.section-head{display:flex;justify-content
 #canvas.dragging-foam canvas{cursor:grab}
 #canvas.dragging-foam canvas:active{cursor:grabbing}
 #import-time{font-size:13px;color:var(--ink);margin:5px 0 0;font-variant-numeric:tabular-nums}
+#compliance-form:not([hidden]){display:grid;gap:.4rem;margin-top:.7rem}#compliance-form small:empty{display:none}
