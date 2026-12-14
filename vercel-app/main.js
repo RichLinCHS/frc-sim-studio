@@ -1,0 +1,281 @@
+import * as THREE from "three";
+import {OrbitControls} from "three/addons/controls/OrbitControls.js";
+import {strFromU8, strToU8} from "fflate";
+import {loadEngine, unpack, entryFile, compile, saveZip, changeRatio, addKraken} from "./model.js";
+import starter from "./starter.xml?raw";
+import "./style.css";
+
+const byId = id => document.getElementById(id);
+const viewport = byId("canvas");
+const status = byId("status");
+const ratioForm = byId("ratio-form");
+const KT = 7.09 / 366;
+let physics, model, data, files, entry, timestep, running = false;
+let drawn = [], drawGroup = new THREE.Group(), motors = [];
+const world = new THREE.Scene();
+world.background = new THREE.Color(0x111c2c);
+world.add(drawGroup, new THREE.HemisphereLight(0xf2f8ff, 0x58637a, 2.2));
+const light = new THREE.DirectionalLight(0xffffff, 2.2);
+light.position.set(2, -1, 4);
+world.add(light);
+const camera = new THREE.PerspectiveCamera(43, 1, .002, 60);
+camera.up.set(0, 0, 1);
+camera.position.set(1, -1.7, .8);
+let renderer;
+let orbit;
+const rotation = new THREE.Matrix4();
+
+function message(value, error = false) {
+  status.textContent = value;
+  status.classList.toggle("error", error);
+}
+
+function meshGeometry(m, index) {
+  const start = m.mesh_vertadr[index] * 3;
+  const faceStart = m.mesh_faceadr[index] * 3;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(
+    new Float32Array(m.mesh_vert.slice(start, start + m.mesh_vertnum[index] * 3)), 3));
+  geometry.setIndex(new THREE.BufferAttribute(
+    new Uint32Array(m.mesh_face.slice(faceStart, faceStart + m.mesh_facenum[index] * 3)), 1));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function primitive(type, x, y, z) {
+  if (type === 0) return new THREE.PlaneGeometry(x ? x * 2 : 5, y ? y * 2 : 5);
+  if (type === 2 || type === 4) return new THREE.SphereGeometry(1, 22, 12).scale(x, type === 2 ? x : y, type === 2 ? x : z);
+  if (type === 3) return new THREE.CapsuleGeometry(x, 2 * y, 6, 20).rotateX(Math.PI / 2);
+  if (type === 5) return new THREE.CylinderGeometry(x, x, y * 2, 36).rotateX(Math.PI / 2);
+  if (type === 6) return new THREE.BoxGeometry(x * 2, y * 2, z * 2);
+  return null;
+}
+
+function makeObjects() {
+  const geometries = new Map();
+  drawn = [];
+  for (let i = 0; i < model.ngeom; i++) {
+    const type = model.geom_type[i];
+    const index = model.geom_dataid[i];
+    const materialIndex = model.geom_matid[i];
+    const rgba = materialIndex < 0 ? model.geom_rgba.slice(i * 4, i * 4 + 4)
+      : model.mat_rgba.slice(materialIndex * 4, materialIndex * 4 + 4);
+    if (rgba[3] <= .03 || model.geom_group[i] === 3) continue;
+    let geometry = null;
+    if (type === 7) {
+      if (!geometries.has(index)) geometries.set(index, meshGeometry(model, index));
+      geometry = geometries.get(index);
+    } else {
+      geometry = primitive(type, ...model.geom_size.slice(i * 3, i * 3 + 3));
+    }
+    if (!geometry) continue;
+    const material = new THREE.MeshStandardMaterial({color: new THREE.Color(rgba[0], rgba[1], rgba[2]),
+      roughness: .72, transparent: rgba[3] < .99, opacity: rgba[3], side: THREE.DoubleSide});
+    const object = new THREE.Mesh(geometry, material);
+    drawGroup.add(object);
+    drawn.push({i, object, type});
+  }
+}
+
+function syncPose() {
+  const positions = data.geom_xpos;
+  const matrices = data.geom_xmat;
+  for (const {i, object} of drawn) {
+    const p = i * 3, m = i * 9;
+    object.position.set(positions[p], positions[p + 1], positions[p + 2]);
+    rotation.set(matrices[m], matrices[m + 1], matrices[m + 2], 0,
+      matrices[m + 3], matrices[m + 4], matrices[m + 5], 0,
+      matrices[m + 6], matrices[m + 7], matrices[m + 8], 0, 0, 0, 0, 1);
+    object.quaternion.setFromRotationMatrix(rotation);
+  }
+}
+
+function buildInputs() {
+  byId("controls").replaceChildren();
+  const actuatorType = physics.mjtObj.mjOBJ_ACTUATOR.value;
+  motors = Array.from({length: model.nu}, (_, i) => {
+    const name = physics.mj_id2name(model, actuatorType, i) || "Drive " + (i + 1);
+    const card = document.createElement("div");
+    card.className = "control";
+    const label = document.createElement("label");
+    label.textContent = name.replaceAll("_", " ");
+    label.htmlFor = "motor-" + i;
+    const setting = document.createElement("output");
+    label.append(setting);
+    const slider = document.createElement("input");
+    slider.id = label.htmlFor;
+    slider.type = "range";
+    slider.step = ".1";
+    slider.min = model.actuator_ctrllimited[i] ? model.actuator_ctrlrange[2*i] : -12;
+    slider.max = model.actuator_ctrllimited[i] ? model.actuator_ctrlrange[2*i+1] : 12;
+    slider.value = data.ctrl[i];
+    slider.oninput = () => { data.ctrl[i] = Number(slider.value); };
+    const reading = document.createElement("small");
+    card.append(label, slider, reading);
+    byId("controls").append(card);
+    return {name, setting, reading, slider};
+  });
+  const joints = Array.from({length: model.njnt}, (_, i) => model.jnt_type[i] === 3
+    ? physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, i) : "").filter(Boolean);
+  for (const select of [ratioForm.elements.driver, ratioForm.elements.driven]) {
+    select.replaceChildren(...joints.map(name => new Option(/^roller_[1-5]$/.test(name) ? "R" + name.at(-1) : name, name)));
+  }
+  if (joints.length > 1) ratioForm.elements.driven.selectedIndex = 1;
+  byId("apply").disabled = joints.length < 2;
+  byId("add-motor").disabled = !joints.length;
+  byId("motor-form").elements.shaft.replaceChildren(...joints.map(name => new Option(name, name)));
+  const xml = new DOMParser().parseFromString(strFromU8(files[entry]), "application/xml");
+  byId("stages").textContent = [...xml.querySelectorAll("equality > joint[joint2]")].map(node => {
+    const ratio = (node.getAttribute("polycoef") || "0 1 0 0 0").trim().split(/\s+/)[1];
+    return node.getAttribute("joint2") + " → " + node.getAttribute("joint1") + " · " + Number(ratio).toPrecision(4) + "×";
+  }).join("\n") || "No transmission stages";
+}
+
+function pause() {
+  running = false;
+  byId("run").textContent = "Run";
+}
+
+function openProject(nextFiles, nextEntry, label, preserveCamera = false) {
+  const candidate = compile(physics, nextFiles, nextEntry);
+  pause();
+  if (model) {
+    data.delete();
+    model.delete();
+    for (const geometry of new Set(drawn.map(item => item.object.geometry))) geometry.dispose();
+    for (const item of drawn) item.object.material.dispose();
+    drawGroup.clear();
+  }
+  model = candidate;
+  const option = model.opt;
+  timestep = option.timestep;
+  option.delete();
+  data = new physics.MjData(model);
+  files = nextFiles;
+  entry = nextEntry;
+  carry = 0;
+  physics.mj_forward(model, data);
+  makeObjects();
+  syncPose();
+  if (!preserveCamera) {
+    const bounds = new THREE.Box3();
+    for (const item of drawn) if (item.type !== 0) bounds.expandByObject(item.object);
+    if (bounds.isEmpty()) bounds.set(new THREE.Vector3(-.5,-.5,0), new THREE.Vector3(.5,.5,.5));
+    const center = bounds.getCenter(new THREE.Vector3());
+    const size = Math.max(.1, bounds.getSize(new THREE.Vector3()).length());
+    orbit.target.copy(center);
+    camera.position.copy(center).addScaledVector(new THREE.Vector3(.85,-1.1,.53), size);
+    orbit.update();
+  }
+  byId("title").textContent = label;
+  buildInputs();
+}
+
+function readings() {
+  byId("time").textContent = data.time.toFixed(2) + " s";
+  for (const [i, item] of motors.entries()) {
+    const isFoam = item.name === "Foam_push_N";
+    const isKraken = /Kraken/i.test(item.name);
+    const force = data.actuator_force[i];
+    item.setting.textContent = Number(data.ctrl[i]).toFixed(1) + (isFoam ? " N" : isKraken ? " V" : "");
+    item.reading.textContent = isFoam ? force.toFixed(2) + " N applied" : force.toFixed(3) + " N·m actuator effort · "
+      + Math.round(data.actuator_velocity[i] * 60 / (2 * Math.PI)) + " RPM"
+      + (isKraken ? " · " + (force / KT).toFixed(1) + " A est." : "");
+  }
+}
+
+let previous = performance.now(), carry = 0;
+function animate(now) {
+  requestAnimationFrame(animate);
+  const elapsed = Math.min(.04, (now - previous) / 1000);
+  previous = now;
+  if (model && running) {
+    carry += elapsed;
+    for (let n = 0; carry >= timestep && n < 80; n++, carry -= timestep) physics.mj_step(model, data);
+    syncPose();
+  }
+  if (model) readings();
+  renderer.render(world, camera);
+}
+
+function starterModel() {
+  openProject({"starter.xml": strToU8(starter)}, "starter.xml", "Single roller");
+  message("Set the roller voltage, then press Run.");
+}
+
+byId("starter").onclick = () => { if (physics) starterModel(); };
+byId("run").onclick = () => {
+  if (!model) return;
+  running = !running;
+  byId("run").textContent = running ? "Pause" : "Run";
+};
+byId("reset").onclick = () => {
+  if (!model) return;
+  pause();
+  physics.mj_resetData(model, data);
+  physics.mj_forward(model, data);
+  for (const item of motors) item.slider.value = 0;
+  carry = 0;
+  syncPose();
+};
+byId("open").onchange = async event => {
+  const file = event.target.files[0];
+  if (!physics || !file) return;
+  try {
+    message("Compiling model…");
+    const next = unpack(new Uint8Array(await file.arrayBuffer()), file.name);
+    openProject(next, entryFile(next), file.name.replace(/\.[^.]+$/, ""));
+    message("Model loaded. Set a control and press Run.");
+  } catch (error) { message(String(error), true); }
+  finally { event.target.value = ""; }
+};
+byId("save").onclick = () => {
+  if (!files) return;
+  const url = URL.createObjectURL(new Blob([saveZip(files)], {type: "application/zip"}));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "FRC-Sim-Project.zip";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+ratioForm.onsubmit = event => {
+  event.preventDefault();
+  try {
+    const e = ratioForm.elements;
+    const next = changeRatio(files, entry, e.driver.value, e.driven.value, e.ratio.value, e.reverse.checked);
+    openProject(next, entry, byId("title").textContent, true);
+    message("Ratio applied. Set the motor voltage and press Run.");
+  } catch (error) { message(String(error), true); }
+};
+
+byId("add-motor").onclick = () => {
+  byId("motor-error").textContent = "";
+  byId("motor").showModal();
+};
+byId("cancel-motor").onclick = () => byId("motor").close();
+byId("motor-form").onsubmit = event => {
+  event.preventDefault();
+  try {
+    const e = event.currentTarget.elements;
+    const next = addKraken(files, entry, e.shaft.value, e.name.value, Number(e.reduction.value), Number(e.limit.value));
+    openProject(next, entry, byId("title").textContent, true);
+    byId("motor").close();
+    message("Motor added. Set its voltage and press Run.");
+  } catch (error) { byId("motor-error").textContent = String(error); }
+};
+try {
+  renderer = new THREE.WebGLRenderer({antialias: true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
+  viewport.append(renderer.domElement);
+  orbit = new OrbitControls(camera, renderer.domElement);
+  new ResizeObserver(() => {
+    camera.aspect = viewport.clientWidth / Math.max(1, viewport.clientHeight);
+    camera.updateProjectionMatrix();
+    renderer.setSize(viewport.clientWidth, viewport.clientHeight, false);
+  }).observe(viewport);
+  physics = await loadEngine();
+  starterModel();
+  requestAnimationFrame(animate);
+} catch (error) {
+  message("The browser simulator could not start. " + String(error), true);
+}

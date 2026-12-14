@@ -28,3 +28,9 @@ deploy a public website.
 Wheel and foam compliance and motor limits are estimates. Transmission stages
 use ideal signed ratios. The external pivot drivetrain is visible, and the
 pivot torque estimate uses the confirmed 25:1 planetary reductions.
+
+## Run in a browser without the PC server
+
+The vercel-app directory is the client-only version. It runs MuJoCo WASM
+on the device and uses local file selection for intake ZIPs. See
+vercel-app/README.md for the Vercel settings and supported features.
