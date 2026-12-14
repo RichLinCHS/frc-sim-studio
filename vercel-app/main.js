@@ -25,6 +25,9 @@ camera.position.set(1, -1.7, .8);
 let renderer;
 let orbit;
 const rotation = new THREE.Matrix4();
+const raycaster = new THREE.Raycaster();
+const cursor = new THREE.Vector2();
+let selectedPart = null, selectMode = false, pointerStart = null;
 
 function message(value, error = false) {
   status.textContent = value;
@@ -74,7 +77,7 @@ function makeObjects() {
       roughness: .72, transparent: rgba[3] < .99, opacity: rgba[3], side: THREE.DoubleSide});
     const object = new THREE.Mesh(geometry, material);
     drawGroup.add(object);
-    drawn.push({i, object, type});
+    drawn.push({i, object, type, body: model.geom_bodyid[i]});
   }
 }
 
@@ -142,6 +145,7 @@ function pause() {
 }
 
 function openProject(nextFiles, nextEntry, label, preserveCamera = false) {
+  const previousPart = preserveCamera ? selectedPart : null;
   const candidate = compile(physics, nextFiles, nextEntry);
   pause();
   if (model) {
@@ -174,6 +178,8 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false) {
   }
   byId("title").textContent = label;
   buildInputs();
+  if (!preserveCamera) setSelectionMode(false);
+  selectPart(previousPart);
 }
 
 function readings() {
@@ -254,10 +260,109 @@ ratioForm.onsubmit = event => {
   } catch (error) { message(String(error), true); }
 };
 
-byId("edit-part").onclick = () => {
+function partId(name) {
+  return name ? physics.mj_name2id(model, physics.mjtObj.mjOBJ_BODY.value, name) : -1;
+}
+
+function partDescription(name) {
+  const id = partId(name);
+  if (id < 1) return "";
+  if (model.body_jntnum[id]) {
+    const joint = model.jnt_type[model.body_jntadr[id]];
+    return ["Free body", "Ball joint", "Slider", "Hinge"][joint] || "Jointed";
+  }
+  let parent = model.body_parentid[id];
+  while (parent > 0) {
+    if (model.body_jntnum[parent]) return "Moves with its parent";
+    parent = model.body_parentid[parent];
+  }
+  return "Fixed";
+}
+
+function selectPart(name) {
+  const id = partId(name);
+  selectedPart = id > 0 ? name : null;
+  for (const item of drawn) {
+    item.object.material.emissive.setHex(id > 0 && item.body === id ? 0x148f71 : 0x000000);
+  }
+  const section = byId("part-selection");
+  section.hidden = !selectedPart;
+  if (!selectedPart) return;
+  const editable = Array.from(byId("cad-form").elements.part.options).some(option => option.value === name);
+  byId("part-name").textContent = name.replace(/^cad_\d+_/, "").replaceAll("_", " ");
+  byId("part-motion").textContent = partDescription(name);
+  byId("part-actions").hidden = !editable;
+}
+
+function setSelectionMode(enabled) {
+  selectMode = enabled;
+  pointerStart = null;
+  byId("pick-parts").setAttribute("aria-pressed", String(enabled));
+  byId("pick-parts").textContent = enabled ? "Done selecting" : "Select parts";
+  viewport.classList.toggle("picking", enabled);
+  if (orbit) orbit.enabled = !enabled;
+  if (!enabled) selectPart(null);
+}
+
+function pickPart(event) {
+  if (!model || !selectMode || !pointerStart || pointerStart.id !== event.pointerId) return;
+  const distance = Math.hypot(event.clientX - pointerStart.x, event.clientY - pointerStart.y);
+  pointerStart = null;
+  if (distance > 8) return;
+  const rect = renderer.domElement.getBoundingClientRect();
+  cursor.set((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1);
+  world.updateMatrixWorld(true);
+  camera.updateMatrixWorld(true);
+  raycaster.setFromCamera(cursor, camera);
+  const hits = raycaster.intersectObjects(drawGroup.children, false);
+  const picked = hits.map(hit => drawn.find(item => item.object === hit.object))
+    .find(item => item && item.body > 0 && item.type !== 0);
+  const name = picked && physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, picked.body);
+  selectPart(name || null);
+}
+
+function fillPartForm() {
+  const e = byId("cad-form").elements;
+  const xml = new DOMParser().parseFromString(strFromU8(files[entry]), "application/xml");
+  const body = [...xml.querySelectorAll("body")].find(item => item.getAttribute("name") === e.part.value);
+  if (!body) return;
+  const joint = body.querySelector(":scope > joint");
+  e.kind.value = joint?.getAttribute("type") || (body.querySelector(":scope > freejoint") ? "free" : "fixed");
+  e.axis.value = joint?.getAttribute("axis") || "1 0 0";
+  e.pivot.value = joint?.getAttribute("pos") || "0 0 0";
+  e.mass.value = body.querySelector('geom[type="box"]').getAttribute("mass");
+}
+
+function openPartForm(name) {
+  const form = byId("cad-form");
+  if (name) form.elements.part.value = name;
+  fillPartForm();
   byId("cad-error").textContent = "";
   byId("cad-part").showModal();
+}
+
+byId("pick-parts").onclick = () => {
+  if (model) setSelectionMode(!selectMode);
 };
+viewport.addEventListener("pointerdown", event => {
+  if (selectMode) pointerStart = {id: event.pointerId, x: event.clientX, y: event.clientY};
+});
+viewport.addEventListener("pointerup", pickPart);
+viewport.addEventListener("pointercancel", () => { pointerStart = null; });
+byId("set-part-motion").onclick = () => openPartForm(selectedPart);
+byId("keep-part-fixed").onclick = () => {
+  try {
+    if (!selectedPart) return;
+    byId("cad-form").elements.part.value = selectedPart;
+    fillPartForm();
+    const next = setJoint(files, entry, selectedPart, "fixed", "", "",
+      Number(byId("cad-form").elements.mass.value));
+    openProject(next, entry, byId("title").textContent, true);
+    message("The selected part is now fixed.");
+  } catch (error) { message(String(error), true); }
+};
+byId("edit-part").onclick = () => openPartForm(selectedPart);
+byId("cad-form").elements.part.onchange = fillPartForm;
 byId("cancel-cad").onclick = () => byId("cad-part").close();
 byId("cad-form").onsubmit = event => {
   event.preventDefault();
@@ -266,6 +371,7 @@ byId("cad-form").onsubmit = event => {
     const next = setJoint(files, entry, e.part.value, e.kind.value,
       e.axis.value, e.pivot.value, Number(e.mass.value));
     openProject(next, entry, byId("title").textContent, true);
+    selectPart(e.part.value);
     byId("cad-part").close();
     message(e.kind.value === "hinge" ? "Hinge added. Add a Kraken to drive it." : "Part motion applied. Press Run to test.");
   } catch (error) { byId("cad-error").textContent = String(error); }

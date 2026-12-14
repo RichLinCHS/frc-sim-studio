@@ -3,3 +3,10 @@ dialog{width:min(460px,calc(100vw - 30px));background:var(--panel);color:inherit
 dialog::backdrop{background:#080c15bf}.section-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
 #motor-error{color:#ffad9d;margin:0}
 #cad-actions{margin-bottom:8px}#cad-error{color:#ffad9d;margin:0}.hint select{font-size:13px;padding:4px 6px}
+#part-selection{border:1px solid var(--line);border-radius:8px;margin-bottom:12px;padding:8px 10px}
+#part-selection h2{margin:0;overflow-wrap:anywhere}
+#part-motion{color:var(--mint);margin:5px 0 8px}
+#part-actions{display:flex;flex-wrap:wrap;gap:6px}
+#part-actions[hidden],#part-selection[hidden]{display:none}
+#canvas.picking canvas{cursor:crosshair}
+#pick-parts[aria-pressed=true]{border-color:var(--mint);color:var(--mint)}

@@ -26,3 +26,10 @@ a hinge, slide or free body and enter mass, the local axis and the local
 pivot if needed. Add a Kraken and set its voltage to drive a hinge.
 Geometry imports use box contact proxies and start with a 1 kg mass per
 part. They do not infer Onshape mates, belts, or gear ratios from geometry.
+
+Choose **Select parts**, then tap or click a visible part. The app highlights
+its body and shows whether it is fixed, hinged, sliding, free, or follows a
+moving parent. For geometry imports, use **Keep fixed** or **Set motion** on
+that selection. **Choose part by name** is available when the part is hidden
+behind another one. Use **Done selecting** to return to camera orbit.
+Existing MJCF and URDF bodies can be inspected through the same picker.
