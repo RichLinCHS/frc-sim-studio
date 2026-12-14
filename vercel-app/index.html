@@ -3,7 +3,18 @@
 <body><header><strong>FRC Sim Studio</strong><div><button id="starter">Starter model</button><button id="open-project">Import files</button><button id="save">Save ZIP</button></div></header>
 <main id="studio-page"><h1 id="title">Single roller</h1><div class="layout"><section class="panel view">
 <div id="canvas"><div id="joint-markers" hidden></div></div><div class="transport"><button id="run" class="primary">Run</button><button id="reset">Reset</button><button id="pick-parts" type="button" aria-pressed="false">Select parts</button><label class="joint-toggle"><input id="show-joints" type="checkbox"> Joint labels</label><label class="joint-toggle"><input id="solid-view" type="checkbox"> Solid view</label><button id="add-foam" type="button" hidden>Add foam roller</button><button id="drag-foam" type="button" hidden aria-pressed="false">Move game piece</button><span id="time">0.00 s</span></div></section>
-<aside class="panel"><div id="cad-actions" hidden><button id="edit-part">Choose part by name</button></div><section id="part-selection" hidden aria-label="Selected part"><h2 id="part-name"></h2><p id="part-motion" role="status"></p><div id="part-actions" hidden><button id="keep-part-fixed" type="button">Keep fixed</button><button id="set-part-motion" class="primary" type="button">Set motion</button></div><form id="compliance-form" hidden><label for="contact-profile">Contact compliance</label><select id="contact-profile" required><option value="">Choose softness</option><option value="firm">Firm</option><option value="wheel">Compliant wheel</option><option value="foam">Soft foam</option></select><button type="submit">Apply softness</button><small id="compliance-status" role="status"></small></form><button id="plate-load" type="button">Plate material &amp; load</button></section><div class="section-head"><h2>Motor controls</h2><button id="add-motor">Add Kraken</button></div><div id="controls"></div><h2>Transmission</h2><div id="stages"></div>
+<aside class="panel">
+<section id="physics-setup" aria-label="Physics setup"><h2>Physics setup</h2>
+<p id="setup-summary"></p>
+<p id="setup-collision-hint" hidden>Use Select parts to add contact shapes for wheels, plates, and ramps. Add a foam roller to test pickup.</p>
+<ul id="pending-collisions" hidden></ul>
+<button id="apply-collisions" type="button" hidden>Build queued shapes</button>
+</section><div id="cad-actions" hidden><button id="edit-part">Choose part by name</button></div><section id="part-selection" hidden aria-label="Selected part"><h2 id="part-name"></h2><p id="part-motion" role="status"></p><div id="part-actions" hidden><button id="keep-part-fixed" type="button">Keep fixed</button><button id="set-part-motion" class="primary" type="button">Set motion</button></div><form id="compliance-form" hidden><label for="contact-profile">Contact compliance</label><select id="contact-profile" required><option value="">Choose softness</option><option value="firm">Firm</option><option value="wheel">Compliant wheel</option><option value="foam">Soft foam</option></select><button type="submit">Apply softness</button><small id="compliance-status" role="status"></small></form><div id="part-drive-actions" hidden>
+<p id="part-drive-joint"></p>
+<button id="drive-selected" type="button">Add Kraken here</button>
+<button id="selected-driver" type="button">Set as driver</button>
+<button id="selected-driven" type="button">Set as driven</button>
+</div><button id="collision-add" type="button">Add collision shape</button><button id="plate-load" type="button">Plate material &amp; load</button></section><div class="section-head"><h2>Motor controls</h2><button id="add-motor">Add Kraken</button></div><div id="controls"></div><h2>Transmission</h2><div id="stages"></div>
 <form id="ratio-form"><div class="pair"><label>Driver<select name="driver"></select></label><span>:</span><label>Driven<select name="driven"></select></label></div>
 <label>Driver : driven ratio<input name="ratio" placeholder="16:32" value="1:1" required></label>
 <label class="inline"><input type="checkbox" name="reverse" checked> Reverse direction</label><button id="apply" class="primary">Apply ratio</button></form>
@@ -54,6 +65,17 @@
 <label>Mass (kg)<input name="mass" type="number" min=".001" step="any" value="1" required></label>
 <p id="cad-error" role="alert"></p><div><button id="cancel-cad" type="button">Cancel</button> <button class="primary">Apply</button></div>
 </form></dialog>
+<dialog id="collision-dialog"><form id="collision-form">
+<h2>Add collision shape</h2><p id="collision-part"></p>
+<label>Shape<select name="shape"><option value="box">Box for a plate or ramp</option><option value="cylinder">Cylinder for a wheel or shaft</option></select></label>
+<label id="collision-axis-field" hidden>Cylinder axis<select name="axis"><option value="0">Local X</option><option value="1">Local Y</option><option value="2">Local Z</option></select></label>
+<label>Local center X Y Z (mm)<input name="center" required></label>
+<label><span id="collision-size-label">Full X Y Z dimensions (mm)</span><input name="dimensions" required></label>
+<button id="collision-fit" type="button">Fit to selected geometry</button>
+<p id="collision-error" role="alert"></p>
+<div><button id="collision-close" type="button">Cancel</button> <button class="primary">Queue shape</button></div>
+</form></dialog>
+<dialog id="collision-build"><h2>Building collision shapes</h2><p id="collision-progress" role="status"></p><button id="cancel-collision-build" type="button">Cancel build</button></dialog>
 <dialog id="plate-dialog"><form id="plate-form">
 <h2>Plate material &amp; load</h2><p id="plate-part"></p>
 <p>Estimate out-of-plane bending for a rectangular plate strip clamped at one end, with a point load at the other.</p>

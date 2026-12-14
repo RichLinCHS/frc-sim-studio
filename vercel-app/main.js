@@ -7,6 +7,7 @@ import {prepareUrdf, jointEditParts, setJoint} from "./cad.js";
 import {mountImportPage} from "./import-page.js";
 import starter from "./starter.xml?raw";
 import {plateEstimate, readPlateSettings, samplePlateContact, savePlateSettings} from "./plate-load.js";
+import {addCollisionShapes} from "./collision-setup.js";
 import "./style.css";
 
 const byId = id => document.getElementById(id);
@@ -17,6 +18,7 @@ const KT = 7.09 / 366;
 let physics, model, data, files, entry, timestep, running = false;
 let jointMarkers = [];
 let editableParts = new Map();
+const pendingCollisions = [];
 let drawn = [], drawGroup = new THREE.Group(), motors = [];
 const world = new THREE.Scene();
 world.background = new THREE.Color(0x111c2c);
@@ -221,7 +223,10 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false, compil
     model.delete();
     clearObjects();
   }
-  if (!preserveCamera) byId("solid-view").checked = false;
+  if (!preserveCamera) {
+    byId("solid-view").checked = false;
+    pendingCollisions.length = 0;
+  }
   model = candidate;
   const option = model.opt;
   timestep = option.timestep;
@@ -246,6 +251,7 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false, compil
   byId("title").textContent = label;
   buildInputs();
   setupFoamDrag();
+  renderPhysicsSetup();
   if (!preserveCamera) setSelectionMode(false);
   selectPart(previousPart);
   readings();
@@ -378,6 +384,20 @@ function partDescription(name) {
   return "Fixed";
 }
 
+function drivingHinge(name) {
+  for (let id = partId(name); id > 0; id = model.body_parentid[id]) {
+    if (!model.body_jntnum[id]) continue;
+    const start = model.body_jntadr[id], end = start + model.body_jntnum[id];
+    for (let i = start; i < end; i++) {
+      if (model.jnt_type[i] !== 3) continue;
+      const joint = physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, i);
+      if (joint) return joint;
+    }
+    return null;
+  }
+  return null;
+}
+
 function selectPart(name) {
   needsRender = true;
   const id = partId(name);
@@ -392,6 +412,11 @@ function selectPart(name) {
   byId("part-name").textContent = name.replace(/^cad_\d+_/, "").replaceAll("_", " ");
   byId("part-motion").textContent = partDescription(name);
   byId("part-actions").hidden = !editable;
+  byId("collision-add").hidden = !editableParts.has(name);
+  const hinge = drivingHinge(name);
+  byId("part-drive-actions").hidden = !hinge;
+  byId("part-drive-joint").textContent = hinge ? "Drive joint · " + hinge : "";
+  byId("selected-driver").disabled = byId("selected-driven").disabled = byId("apply").disabled;
   if (!editable) byId("part-motion").textContent += " · Joint editing unavailable for this body";
   byId("compliance-form").hidden = !partContacts(model, id).colliders.length;
   byId("compliance-status").textContent = "";
@@ -409,6 +434,139 @@ byId("compliance-form").onsubmit = event => {
     byId("compliance-status").textContent = "Applied. Use Save ZIP to keep this setting.";
   } catch (error) {
     byId("compliance-status").textContent = error.message;
+  }
+};
+
+function renderPhysicsSetup() {
+  const contactBodies = new Set();
+  for (let i = 0; i < model.ngeom; i++) {
+    if (model.geom_bodyid[i] && (model.geom_contype[i] || model.geom_conaffinity[i])) {
+      contactBodies.add(model.geom_bodyid[i]);
+    }
+  }
+  for (let i = 0; i < model.npair; i++) {
+    for (const geom of [model.pair_geom1[i], model.pair_geom2[i]]) {
+      const body = model.geom_bodyid[geom];
+      if (body) contactBodies.add(body);
+    }
+  }
+  const motorCount = motors.filter(item => item.name !== "Foam_push_N").length;
+  byId("setup-summary").textContent = model.njnt + " joints · " + motorCount
+    + " actuators · " + contactBodies.size + " bodies with contact shapes";
+  byId("setup-collision-hint").hidden = contactBodies.size > 0;
+  const list = byId("pending-collisions");
+  list.replaceChildren(...pendingCollisions.map((shape, index) => {
+    const item = document.createElement("li");
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.onclick = () => {
+      pendingCollisions.splice(index, 1);
+      renderPhysicsSetup();
+    };
+    item.append(shape.body + " · " + shape.type, remove);
+    return item;
+  }));
+  list.hidden = byId("apply-collisions").hidden = !pendingCollisions.length;
+}
+
+const collisionForm = byId("collision-form");
+const collisionError = byId("collision-error");
+
+function fitCollisionShape() {
+  const id = partId(selectedPart);
+  const bodyMatrix = new THREE.Matrix4();
+  const inverse = new THREE.Matrix4();
+  const offset = id * 9, pos = id * 3;
+  const r = data.xmat, p = data.xpos;
+  inverse.copy(bodyMatrix.set(
+    r[offset], r[offset+1], r[offset+2], p[pos],
+    r[offset+3], r[offset+4], r[offset+5], p[pos+1],
+    r[offset+6], r[offset+7], r[offset+8], p[pos+2],
+    0, 0, 0, 1)).invert();
+  const bounds = new THREE.Box3();
+  for (const {i, object, body, type} of drawn) {
+    if (body !== id || type === 0 || model.geom_group[i] === 3) continue;
+    object.updateMatrix();
+    const transform = new THREE.Matrix4().multiplyMatrices(inverse, object.matrix);
+    const positions = object.geometry.getAttribute("position");
+    const point = new THREE.Vector3();
+    for (let n = 0; n < positions.count; n++) bounds.expandByPoint(point.fromBufferAttribute(positions, n).applyMatrix4(transform));
+  }
+  if (bounds.isEmpty()) {
+    collisionError.textContent = "Enter the dimensions for this body. No visible geometry is available to fit.";
+    return;
+  }
+  collisionError.textContent = "";
+  const {shape, axis, center, dimensions} = collisionForm.elements;
+  const format = values => values.map(value => Number(value.toFixed(3))).join(" ");
+  center.value = format(bounds.getCenter(new THREE.Vector3()).multiplyScalar(1000).toArray());
+  const spans = bounds.getSize(new THREE.Vector3()).multiplyScalar(1000).toArray().map(size => Math.max(1, size));
+  const direction = Number(axis.value);
+  dimensions.value = format(shape.value === "box" ? spans :
+    [Math.max(...spans.filter((_, i) => i !== direction)), spans[direction]]);
+}
+
+function updateCollisionShape() {
+  const cylinder = collisionForm.elements.shape.value === "cylinder";
+  byId("collision-axis-field").hidden = !cylinder;
+  byId("collision-size-label").textContent = cylinder ? "Diameter and length (mm)" : "Full X Y Z dimensions (mm)";
+  collisionForm.elements.dimensions.value = "";
+  fitCollisionShape();
+}
+
+byId("collision-add").onclick = () => {
+  if (!selectedPart) return;
+  pause();
+  collisionForm.reset();
+  byId("collision-part").textContent = byId("part-name").textContent;
+  updateCollisionShape();
+  byId("collision-dialog").showModal();
+};
+collisionForm.elements.shape.onchange = updateCollisionShape;
+collisionForm.elements.axis.onchange = updateCollisionShape;
+byId("collision-fit").onclick = fitCollisionShape;
+byId("collision-close").onclick = () => byId("collision-dialog").close();
+
+collisionForm.onsubmit = event => {
+  event.preventDefault();
+  const e = collisionForm.elements;
+  const numbers = input => input.value.trim().split(/[\s,]+/).map(Number);
+  const center = numbers(e.center), dimensions = numbers(e.dimensions);
+  const type = e.shape.value;
+  if (center.length !== 3 || !center.every(Number.isFinite) ||
+      dimensions.length !== (type === "box" ? 3 : 2) || !dimensions.every(value => Number.isFinite(value) && value > 0)) {
+    collisionError.textContent = "Enter three center coordinates and positive dimensions in millimeters.";
+    return;
+  }
+  pendingCollisions.push({body: selectedPart, type, center, dimensions, axis: Number(e.axis.value)});
+  renderPhysicsSetup();
+  byId("collision-dialog").close();
+};
+
+byId("apply-collisions").onclick = async () => {
+  if (!pendingCollisions.length) return;
+  pause();
+  const progress = byId("collision-progress");
+  const dialog = byId("collision-build");
+  const controller = new AbortController();
+  dialog.oncancel = event => { event.preventDefault(); controller.abort(); };
+  byId("cancel-collision-build").onclick = () => controller.abort();
+  progress.textContent = "Preparing the selected parts…";
+  dialog.showModal();
+  try {
+    const next = addCollisionShapes(files, entry, pendingCollisions);
+    const {imported, binary} = await compileInBackground(next, entry, "m",
+      stage => { progress.textContent = stage; }, controller.signal);
+    if (controller.signal.aborted) return;
+    openProject(imported.files, imported.entry, byId("title").textContent, true, loadCompiled(physics, binary));
+    pendingCollisions.length = 0;
+    renderPhysicsSetup();
+    message("Collision shapes added. Turn on Solid view to inspect them, or save the project ZIP.");
+  } catch (error) {
+    if (error.name !== "AbortError") message(error.message || String(error), true);
+  } finally {
+    dialog.close();
   }
 };
 
@@ -655,10 +813,21 @@ byId("cad-form").onsubmit = event => {
     message("Part motion applied. Press Run to test.");
   } catch (error) { byId("cad-error").textContent = String(error); }
 };
-byId("add-motor").onclick = () => {
+function openMotorForm(shaft) {
   byId("motor-error").textContent = "";
+  if (shaft) byId("motor-form").elements.shaft.value = shaft;
   byId("motor").showModal();
-};
+}
+byId("add-motor").onclick = () => openMotorForm();
+byId("drive-selected").onclick = () => openMotorForm(drivingHinge(selectedPart));
+for (const role of ["driver", "driven"]) {
+  byId("selected-" + role).onclick = () => {
+    const joint = drivingHinge(selectedPart);
+    if (!joint) return;
+    ratioForm.elements[role].value = joint;
+    message(joint + " set as " + role + " in Transmission.");
+  };
+}
 byId("cancel-motor").onclick = () => byId("motor").close();
 byId("motor-form").onsubmit = event => {
   event.preventDefault();

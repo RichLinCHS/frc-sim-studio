@@ -53,3 +53,14 @@ dialog::backdrop{background:#080c15bf}.section-head{display:flex;justify-content
 #plate-form p{margin:0}
 .plate-fields{display:grid;gap:.6rem;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr))}
 .plate-fields input{width:100%;box-sizing:border-box}
+#physics-setup{border-bottom:1px solid var(--line);padding-bottom:.7rem;margin-bottom:.7rem}
+#physics-setup p,#collision-form p{margin:.4rem 0}
+#setup-summary,#setup-collision-hint{color:var(--ink);font-size:.9rem}
+#pending-collisions{padding-left:1.2rem}
+#pending-collisions li{margin:.4rem 0}
+#pending-collisions button{padding:.25rem .45rem;margin-left:.45rem}
+#collision-add{margin-top:.65rem;margin-right:.4rem}
+#collision-axis-field[hidden]{display:none}
+#part-drive-actions{margin:.65rem 0}
+#part-drive-actions p{margin:.35rem 0;overflow-wrap:anywhere}
+#part-drive-actions button{margin:.15rem 0}
