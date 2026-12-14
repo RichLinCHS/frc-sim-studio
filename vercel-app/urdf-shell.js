@@ -34,16 +34,47 @@ function shellAssets(xml, repaired) {
   return patched;
 }
 
+const massError = /mass and inertia of moving bodies must be larger than mjMINVAL[\s\S]*?Element name ['"]([^'"]+)['"]/i;
+
+function repairLink(xml, name) {
+  let changed = false;
+  const patched = xml.replace(/<link\b([^>]*?)\s*(\/>|>[\s\S]*?<\/link>)/g, (link, attributes, tail) => {
+    if (/\bname=(["'])(.*?)\1/.exec(attributes)?.[2] !== name) return link;
+    const authored = /<inertial\b[^>]*(?:\/>|>[\s\S]*?<\/inertial>)/.exec(tail)?.[0];
+    const givenMass = Number(/<mass\b[^>]*\bvalue=(["'])(.*?)\1/.exec(authored || "")?.[2]);
+    const mass = Number.isFinite(givenMass) && givenMass > 1e-12 ? givenMass : .001;
+    const inertia = Math.max(1e-9, .4 * mass * .01 ** 2);
+    const origin = /<origin\b[^>]*\/>/.exec(authored || "")?.[0] || "";
+    const inertial = `<inertial>${origin}<mass value="${mass}"/><inertia ixx="${inertia}" iyy="${inertia}" izz="${inertia}" ixy="0" ixz="0" iyz="0"/></inertial>`;
+    changed = true;
+    if (authored) return link.replace(authored, inertial);
+    if (tail === "/>") return `<link${attributes}>${inertial}</link>`;
+    return `<link${attributes}>${inertial}${tail.slice(1)}`;
+  });
+  return changed ? patched : null;
+}
 export function compileUrdf(engine, files, entry, progress) {
   const working = {...files};
   const repaired = [];
+  const estimatedLinks = new Set();
   let model;
   for (;;) {
     try {
       model = compile(engine, working, "source.urdf");
       break;
     } catch (error) {
-      const name = meshError.exec(error?.message || String(error))?.[1]?.trim();
+      const message = error?.message || String(error);
+      const link = massError.exec(message)?.[1];
+      if (link && estimatedLinks.size < 64 && !estimatedLinks.has(link)) {
+        const repairedUrdf = repairLink(strFromU8(working["source.urdf"]), link);
+        if (repairedUrdf) {
+          working["source.urdf"] = strToU8(repairedUrdf);
+          estimatedLinks.add(link);
+          progress("Estimating missing moving-link inertia (" + link + ")…");
+          continue;
+        }
+      }
+      const name = meshError.exec(message)?.[1]?.trim();
       if (!name || repaired.length >= 64) throw error;
       const matches = Object.keys(files).filter(path => /\.(?:obj|stl)$/i.test(path)
         && simpleName(stem(path)) === simpleName(name));
@@ -56,6 +87,9 @@ export function compileUrdf(engine, files, entry, progress) {
   }
   try {
     const imported = finishUrdf(engine, working, entry, model);
+    if (estimatedLinks.size) {
+      imported.notice += ` Estimated inertia for ${[...estimatedLinks].join(", ")}. Verify these before using torque results.`;
+    }
     if (!repaired.length) return {imported, model};
     for (const {path} of repaired) imported.files[path] = files[path];
     imported.files[imported.entry] = strToU8(shellAssets(strFromU8(imported.files[imported.entry]), repaired));
