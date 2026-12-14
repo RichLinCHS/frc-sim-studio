@@ -64,7 +64,15 @@ function primitive(type, x, y, z) {
   return null;
 }
 
+function clearObjects() {
+  for (const geometry of new Set(drawn.map(item => item.object.geometry))) geometry.dispose();
+  for (const item of drawn) item.object.material.dispose();
+  drawGroup.clear();
+  drawn = [];
+}
+
 function makeObjects() {
+  const solidView = byId("solid-view").checked;
   const geometries = new Map();
   drawn = [];
   for (let i = 0; i < model.ngeom; i++) {
@@ -73,7 +81,8 @@ function makeObjects() {
     const materialIndex = model.geom_matid[i];
     const rgba = materialIndex < 0 ? model.geom_rgba.slice(i * 4, i * 4 + 4)
       : model.mat_rgba.slice(materialIndex * 4, materialIndex * 4 + 4);
-    if (rgba[3] <= .03 || model.geom_group[i] === 3) continue;
+    const hidden = rgba[3] <= .03 || model.geom_group[i] === 3;
+    if (hidden && !solidView) continue;
     let geometry = null;
     if (type === 7) {
       if (!geometries.has(index)) geometries.set(index, meshGeometry(model, index));
@@ -82,8 +91,10 @@ function makeObjects() {
       geometry = primitive(type, ...model.geom_size.slice(i * 3, i * 3 + 3));
     }
     if (!geometry) continue;
-    const material = new THREE.MeshStandardMaterial({color: new THREE.Color(rgba[0], rgba[1], rgba[2]),
-      roughness: .72, transparent: rgba[3] < .99, opacity: rgba[3], side: THREE.DoubleSide});
+    const color = hidden ? new THREE.Color(0x96a8bd) : new THREE.Color(rgba[0], rgba[1], rgba[2]);
+    const opacity = solidView ? 1 : rgba[3];
+    const material = new THREE.MeshStandardMaterial({color, roughness: .72,
+      transparent: opacity < .99, opacity, side: THREE.DoubleSide});
     const object = new THREE.Mesh(geometry, material);
     drawGroup.add(object);
     drawn.push({i, object, type, body: model.geom_bodyid[i]});
@@ -186,6 +197,15 @@ function positionJointMarkers() {
     }
   }
 }
+byId("solid-view").onchange = event => {
+  if (!model) return;
+  clearObjects();
+  makeObjects();
+  syncPose();
+  selectPart(selectedPart);
+  message(event.target.checked ? "Solid view includes hidden and collision geometry from the model." : "");
+};
+
 byId("show-joints").onchange = event => { byId("joint-markers").hidden = !event.target.checked; needsRender = true; };
 function pause() {
   running = false;
@@ -199,10 +219,9 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false, compil
   if (model) {
     data.delete();
     model.delete();
-    for (const geometry of new Set(drawn.map(item => item.object.geometry))) geometry.dispose();
-    for (const item of drawn) item.object.material.dispose();
-    drawGroup.clear();
+    clearObjects();
   }
+  if (!preserveCamera) byId("solid-view").checked = false;
   model = candidate;
   const option = model.opt;
   timestep = option.timestep;
