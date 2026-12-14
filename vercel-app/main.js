@@ -30,6 +30,9 @@ const rotation = new THREE.Matrix4();
 const raycaster = new THREE.Raycaster();
 const cursor = new THREE.Vector2();
 let selectedPart = null, selectMode = false, pointerStart = null;
+let foamMode = false, foamDrag = null, foamBody = -1;
+const dragPlane = new THREE.Plane();
+const dragPoint = new THREE.Vector3();
 
 function message(value, error = false) {
   status.textContent = value;
@@ -213,6 +216,7 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false, compil
   }
   byId("title").textContent = label;
   buildInputs();
+  setupFoamDrag();
   if (!preserveCamera) setSelectionMode(false);
   selectPart(previousPart);
 }
@@ -253,6 +257,7 @@ function starterModel() {
 byId("starter").onclick = () => { if (physics) starterModel(); };
 byId("run").onclick = () => {
   if (!model) return;
+  if (foamMode) setFoamMode(false);
   running = !running;
   byId("run").textContent = running ? "Pause" : "Run";
 };
@@ -354,25 +359,120 @@ function selectPart(name) {
 }
 
 function setSelectionMode(enabled) {
+  if (enabled && foamMode) setFoamMode(false);
   selectMode = enabled;
   pointerStart = null;
   byId("pick-parts").setAttribute("aria-pressed", String(enabled));
   byId("pick-parts").textContent = enabled ? "Done selecting" : "Select parts";
   viewport.classList.toggle("picking", enabled);
-  if (orbit) orbit.enabled = !enabled;
+  if (orbit) orbit.enabled = !enabled && !foamMode;
   if (!enabled) selectPart(null);
 }
 
-function pickPart(event) {
-  if (!model || !selectMode || !pointerStart || pointerStart.id !== event.pointerId) return;
-  const distance = Math.hypot(event.clientX - pointerStart.x, event.clientY - pointerStart.y);
-  pointerStart = null;
-  if (distance > 8) return;
+function setPointerRay(event) {
   const rect = renderer.domElement.getBoundingClientRect();
   cursor.set((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1);
   world.updateMatrixWorld(true);
   camera.updateMatrixWorld(true);
   raycaster.setFromCamera(cursor, camera);
+}
+
+function setupFoamDrag() {
+  const pieces = ["foam_piece", "game_piece", "example_foam_piece"].map(partId).filter(id => id > 0);
+  foamBody = pieces.find(id =>
+    id > 0 && model.body_jntnum[id] > 0 && model.jnt_type[model.body_jntadr[id]] === 0) ?? -1;
+  byId("drag-foam").hidden = foamBody < 0;
+  byId("add-foam").hidden = pieces.length > 0;
+  setFoamMode(false);
+}
+
+function setFoamMode(enabled) {
+  if (enabled && selectMode) setSelectionMode(false);
+  foamMode = enabled;
+  foamDrag = null;
+  const button = byId("drag-foam");
+  button.textContent = enabled ? "Done moving piece" : "Move game piece";
+  button.setAttribute("aria-pressed", String(enabled));
+  viewport.classList.toggle("dragging-foam", enabled);
+  if (orbit) orbit.enabled = !enabled && !selectMode;
+}
+
+byId("add-foam").onclick = () => {
+  try {
+    const xml = new DOMParser().parseFromString(strFromU8(files[entry]), "application/xml");
+    const root = xml.documentElement;
+    const worldbody = root.querySelector(":scope > worldbody") || root.appendChild(xml.createElement("worldbody"));
+    const bounds = new THREE.Box3();
+    for (const item of drawn) if (item.type !== 0) bounds.expandByObject(item.object);
+    const ground = drawn.find(item => item.type === 0 && item.body === 0);
+    const floor = ground ? ground.object.position.z : bounds.isEmpty() ? 0 : bounds.min.z;
+    const center = bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3());
+    const add = (parent, tag, attrs) => {
+      const element = parent.appendChild(xml.createElement(tag));
+      for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
+      return element;
+    };
+    if (!ground) add(worldbody, "geom", {type:"plane", size:"0 0 .05", pos:`0 0 ${floor}`,
+      rgba:".22 .28 .35 1", contype:"1", conaffinity:"7"});
+    const foam = add(worldbody, "body", {name:"foam_piece",
+      pos:`${center.x} ${bounds.isEmpty() ? -.2 : bounds.min.y-.14} ${floor+.0763}`});
+    add(foam, "freejoint", {name:"foam_piece"});
+    add(foam, "geom", {name:"foam_cylinder", type:"cylinder", size:".0762 .2286",
+      quat:".70710678 0 .70710678 0", mass:".22", rgba:".95 .47 .1 1",
+      priority:"2", solref:".025 1", solimp:".15 .72 .022 .5 2", contype:"1", conaffinity:"7"});
+    const next = {...files, [entry]: strToU8(new XMLSerializer().serializeToString(xml))};
+    openProject(next, entry, byId("title").textContent);
+    setFoamMode(true);
+    message("Added a 6 × 18 inch foam roller with estimated mass 0.22 kg. Drag it to position it.");
+  } catch (error) { message(String(error), true); }
+};
+byId("drag-foam").onclick = () => {
+  if (foamBody < 0) return;
+  setFoamMode(!foamMode);
+  if (foamMode) {
+    pause();
+    message("Drag the game piece along the floor. Press Run to resume.");
+  } else message("");
+};
+
+function startFoamDrag(event) {
+  if (!foamMode || foamBody < 0 || foamDrag || (event.pointerType === "mouse" && event.button !== 0)) return;
+  setPointerRay(event);
+  const objects = drawn.filter(item => item.body === foamBody).map(item => item.object);
+  if (!raycaster.intersectObjects(objects, false).length) return;
+  pause();
+  const j = model.body_jntadr[foamBody];
+  const q = model.jnt_qposadr[j];
+  dragPlane.setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 0, 1),
+    new THREE.Vector3(data.qpos[q], data.qpos[q + 1], data.qpos[q + 2]));
+  if (!raycaster.ray.intersectPlane(dragPlane, dragPoint)) return;
+  foamDrag = {id: event.pointerId, q, dof: model.jnt_dofadr[j],
+    x: data.qpos[q] - dragPoint.x, y: data.qpos[q + 1] - dragPoint.y};
+  viewport.setPointerCapture(event.pointerId);
+}
+
+viewport.addEventListener("pointerdown", startFoamDrag);
+viewport.addEventListener("pointermove", event => {
+  if (!foamDrag || foamDrag.id !== event.pointerId) return;
+  setPointerRay(event);
+  if (!raycaster.ray.intersectPlane(dragPlane, dragPoint)) return;
+  data.qpos[foamDrag.q] = dragPoint.x + foamDrag.x;
+  data.qpos[foamDrag.q + 1] = dragPoint.y + foamDrag.y;
+  data.qvel.fill(0, foamDrag.dof, foamDrag.dof + 6);
+  physics.mj_forward(model, data);
+  syncPose();
+});
+for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  viewport.addEventListener(type, event => {
+    if (foamDrag?.id === event.pointerId) foamDrag = null;
+  });
+}
+function pickPart(event) {
+  if (!model || !selectMode || !pointerStart || pointerStart.id !== event.pointerId) return;
+  const distance = Math.hypot(event.clientX - pointerStart.x, event.clientY - pointerStart.y);
+  pointerStart = null;
+  if (distance > 8) return;
+  setPointerRay(event);
   const hits = raycaster.intersectObjects(drawGroup.children, false);
   const picked = hits.map(hit => drawn.find(item => item.object === hit.object))
     .find(item => item && item.body > 0 && item.type !== 0);

@@ -42,3 +42,7 @@ dialog::backdrop{background:#080c15bf}.section-head{display:flex;justify-content
 #joint-markers{position:absolute;inset:0;z-index:1;pointer-events:none}
 #joint-markers span{position:absolute;transform:translate(-50%,-110%);padding:2px 6px;background:#122e37ed;border:1px solid #6ad7c3;border-radius:99px;color:#ccfff4;font-size:11px;font-weight:650;max-width:145px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 .joint-toggle{display:flex;align-items:center;gap:4px;color:var(--ink);font-size:13px}
+#drag-foam[aria-pressed=true]{border-color:var(--mint);color:var(--mint)}
+#canvas.dragging-foam canvas{cursor:grab}
+#canvas.dragging-foam canvas:active{cursor:grabbing}
+#import-time{font-size:13px;color:var(--ink);margin:5px 0 0;font-variant-numeric:tabular-nums}

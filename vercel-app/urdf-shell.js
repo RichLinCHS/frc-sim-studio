@@ -53,6 +53,14 @@ function repairLink(xml, name) {
   });
   return changed ? patched : null;
 }
+function emptyCylindricalLinks(xml) {
+  const links = [];
+  for (const match of xml.matchAll(/<link\b([^>]*?)\s*(\/>|>[\s\S]*?<\/link>)/g)) {
+    const name = /\bname=(["'])(cylindrical_\d+)\1/i.exec(match[1])?.[2];
+    if (name && !/<(?:inertial|visual|collision)\b/.test(match[2])) links.push(name);
+  }
+  return links;
+}
 export function compileUrdf(engine, files, entry, progress) {
   const working = {...files};
   const repaired = [];
@@ -66,11 +74,19 @@ export function compileUrdf(engine, files, entry, progress) {
       const message = error?.message || String(error);
       const link = massError.exec(message)?.[1];
       if (link && estimatedLinks.size < 64 && !estimatedLinks.has(link)) {
-        const repairedUrdf = repairLink(strFromU8(working["source.urdf"]), link);
+        const original = strFromU8(working["source.urdf"]);
+        let repairedUrdf = repairLink(original, link);
         if (repairedUrdf) {
-          working["source.urdf"] = strToU8(repairedUrdf);
           estimatedLinks.add(link);
-          progress("Estimating missing moving-link inertia (" + link + ")…");
+          if (/^cylindrical_\d+$/i.test(link)) {
+            for (const similar of emptyCylindricalLinks(repairedUrdf)) {
+              if (estimatedLinks.size >= 64 || estimatedLinks.has(similar)) continue;
+              const next = repairLink(repairedUrdf, similar);
+              if (next) {repairedUrdf = next; estimatedLinks.add(similar);}
+            }
+          }
+          working["source.urdf"] = strToU8(repairedUrdf);
+          progress("Estimating missing moving-link inertia (" + estimatedLinks.size + ")…");
           continue;
         }
       }

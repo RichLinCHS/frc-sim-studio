@@ -99,6 +99,28 @@ function inspectModel(files, entry, loose) {
   return result;
 }
 
+function importEstimate(files, chosen) {
+  const bytes = [...new Set(Object.values(files))].reduce((sum, file) => sum + file.byteLength, 0);
+  const category = chosen?.split(".").at(-1) || (Object.keys(files).some(name => /\.(step|stp|igs|iges)$/i.test(name)) ? "cad" : "mesh");
+  const mib = bytes / (1024 * 1024);
+  const key = "frc-import-time-v1:" + category + ":" + Math.ceil(Math.log2(Math.max(1, mib)));
+  let measured;
+  try { measured = Number(localStorage.getItem(key)); } catch {}
+  const approximate = category === "cad" ? 8 + mib * 1.5 : category === "urdf" ? 5 + mib * 1.6 : 3 + mib * .7;
+  const seconds = measured > 0 ? measured : approximate;
+  return {
+    seconds,
+    observed: measured > 0,
+    record(duration) {
+      try { localStorage.setItem(key, String(measured > 0 ? measured * .4 + duration * .6 : duration)); } catch {}
+    },
+  };
+}
+
+function readableTime(seconds) {
+  const whole = Math.max(0, Math.ceil(seconds));
+  return whole < 60 ? whole + " s" : Math.floor(whole / 60) + " min " + whole % 60 + " s";
+}
 export function mountImportPage({open, pause, ready}) {
   const get = id => document.getElementById(id);
   const fileInput = get("open");
@@ -266,14 +288,30 @@ export function mountImportPage({open, pause, ready}) {
     currentImport = new AbortController();
     get("cancel-import").hidden = false;
     announce("Opening model… Large assemblies may take a while.");
+    const estimate = importEstimate(inspection.files, chosen);
+    const started = performance.now();
+    const timerDisplay = get("import-time");
+    timerDisplay.hidden = false;
+    const updateTime = () => {
+      const elapsed = (performance.now() - started) / 1000;
+      const remaining = estimate.seconds - elapsed;
+      const label = estimate.observed ? "ETA" : "Rough ETA";
+      timerDisplay.textContent = "Elapsed " + readableTime(elapsed) + " · " +
+        (remaining > 0 ? label + " " + readableTime(remaining) : "Taking longer than estimated");
+    };
+    updateTime();
+    const timer = setInterval(updateTime, 500);
     try {
       await open(inspection.files, chosen, get("mesh-units").value, title, announce, currentImport.signal);
+      estimate.record((performance.now() - started) / 1000);
       location.hash = "";
       announce("");
     } catch (error) {
       if (error.name === "AbortError") announce("Import cancelled. Your files are still here.");
       else announce(error.message || String(error), true);
     } finally {
+      clearInterval(timer);
+      timerDisplay.hidden = true;
       currentImport = null;
       get("cancel-import").hidden = true;
       setBusy(false);
