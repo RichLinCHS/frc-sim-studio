@@ -153,14 +153,17 @@ async function convertUrdf(engine, files, path) {
   }
 }
 
-export async function importProject(engine, files, units, stepReader) {
+export async function importProject(engine, files, units, stepReader, chosenEntry) {
   const names = Object.keys(files);
   const urdfs = names.filter(name => /\.urdf$/i.test(name));
-  if (names.some(name => /(?:^|\/)scene\.xml$/i.test(name)) || (!urdfs.length && names.some(name => /\.xml$/i.test(name)))) {
-    return {files, entry: entryFile(files), notice: "MuJoCo project loaded."};
+  if (chosenEntry && !Object.hasOwn(files, chosenEntry)) throw Error("The selected model file is missing.");
+  if (chosenEntry && /\.urdf$/i.test(chosenEntry)) return convertUrdf(engine, files, chosenEntry);
+  if (chosenEntry || names.some(name => /(?:^|\/)scene\.xml$/i.test(name)) ||
+      (!urdfs.length && names.some(name => /\.xml$/i.test(name)))) {
+    return {files, entry: chosenEntry || entryFile(files), notice: "MuJoCo project loaded."};
   }
   if (urdfs.length === 1) return convertUrdf(engine, files, urdfs[0]);
-  if (urdfs.length > 1) throw Error("Choose a ZIP containing one URDF assembly.");
+  if (urdfs.length > 1) throw Error("Choose the main URDF assembly.");
   const paths = Object.keys(files).filter(name => CAD.test(name));
   if (!paths.length) throw Error("Choose MJCF, URDF, STEP, IGES, STL, OBJ, GLB, or a ZIP containing one of these exports.");
   const parts = [];

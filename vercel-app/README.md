@@ -33,3 +33,12 @@ moving parent. For geometry imports, use **Keep fixed** or **Set motion** on
 that selection. **Choose part by name** is available when the part is hidden
 behind another one. Use **Done selecting** to return to camera orbit.
 Existing MJCF and URDF bodies can be inspected through the same picker.
+
+### Add loose files
+
+Choose **Import files** to open the import page. Drop files on the page or use
+**Choose files** to add a batch. You can add more files before importing and
+remove individual entries. Add the URDF or MJCF and any meshes or XML includes
+it depends on. Select the main model if there are several. Standalone geometry
+can be imported together as parts of one scene. Existing project ZIPs still
+open through the same page. All files are read on your device.

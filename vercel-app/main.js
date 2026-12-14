@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {strFromU8, strToU8} from "fflate";
-import {loadEngine, unpack, compile, saveZip, changeRatio, addKraken} from "./model.js";
+import {loadEngine, compile, saveZip, changeRatio, addKraken} from "./model.js";
 import {importProject, setJoint} from "./cad.js";
+import {mountImportPage} from "./import-page.js";
 import starter from "./starter.xml?raw";
 import "./style.css";
 
@@ -229,18 +230,15 @@ byId("reset").onclick = () => {
   carry = 0;
   syncPose();
 };
-byId("open").onchange = async event => {
-  const file = event.target.files[0];
-  if (!physics || !file) return;
-  try {
-    message("Compiling model…");
-    const next = unpack(new Uint8Array(await file.arrayBuffer()), file.name);
-    const imported = await importProject(physics, next, byId("mesh-units").value);
-    openProject(imported.files, imported.entry, file.name.replace(/\.[^.]+$/, ""));
+mountImportPage({
+  ready: () => !!physics,
+  pause,
+  async open(files, entry, units, label) {
+    const imported = await importProject(physics, files, units, undefined, entry);
+    openProject(imported.files, imported.entry, label);
     message(imported.notice);
-  } catch (error) { message(String(error), true); }
-  finally { event.target.value = ""; }
-};
+  },
+});
 byId("save").onclick = () => {
   if (!files) return;
   const url = URL.createObjectURL(new Blob([saveZip(files)], {type: "application/zip"}));

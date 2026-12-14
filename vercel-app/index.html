@@ -1,14 +1,40 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>FRC Sim Studio</title></head>
-<body><header><strong>FRC Sim Studio</strong><div><button id="starter">Starter model</button><label class="upload">Open project<input id="open" type="file" accept=".zip,.mjz,.xml,.urdf,.step,.stp,.igs,.iges,.obj,.stl,.glb" hidden></label><button id="save">Save ZIP</button></div></header>
-<main><h1 id="title">Single roller</h1><div class="layout"><section class="panel view">
+<body><header><strong>FRC Sim Studio</strong><div><button id="starter">Starter model</button><button id="open-project">Import files</button><button id="save">Save ZIP</button></div></header>
+<main id="studio-page"><h1 id="title">Single roller</h1><div class="layout"><section class="panel view">
 <div id="canvas"></div><div class="transport"><button id="run" class="primary">Run</button><button id="reset">Reset</button><button id="pick-parts" type="button" aria-pressed="false">Select parts</button><span id="time">0.00 s</span></div></section>
 <aside class="panel"><div id="cad-actions" hidden><button id="edit-part">Choose part by name</button></div><section id="part-selection" hidden aria-label="Selected part"><h2 id="part-name"></h2><p id="part-motion" role="status"></p><div id="part-actions" hidden><button id="keep-part-fixed" type="button">Keep fixed</button><button id="set-part-motion" class="primary" type="button">Set motion</button></div></section><div class="section-head"><h2>Motor controls</h2><button id="add-motor">Add Kraken</button></div><div id="controls"></div><h2>Transmission</h2><div id="stages"></div>
 <form id="ratio-form"><div class="pair"><label>Driver<select name="driver"></select></label><span>:</span><label>Driven<select name="driven"></select></label></div>
 <label>Driver : driven ratio<input name="ratio" placeholder="16:32" value="1:1" required></label>
 <label class="inline"><input type="checkbox" name="reverse" checked> Reverse direction</label><button id="apply" class="primary">Apply ratio</button></form>
 <p id="status" role="status"></p></aside></div>
-<p class="hint">Open an existing project ZIP or an Onshape export. For STL and OBJ, choose the export units. <select id="mesh-units" aria-label="STL and OBJ units"><option value="m">Meters</option><option value="mm">Millimeters</option><option value="in">Inches</option></select></p></main><dialog id="motor"><form id="motor-form"><h2>Add Kraken X60</h2><label>Output shaft<select name="shaft" required></select></label><label>Motor name<input name="name" value="Kraken_new" required></label><label>Motor turns per shaft turn<input name="reduction" type="number" min=".001" step="any" value="3" required></label><label>Motor current limit (A)<input name="limit" type="number" min=".1" max="366" step="any" value="40" required></label><p id="motor-error" role="alert"></p><div><button type="button" id="cancel-motor">Cancel</button> <button class="primary">Add motor</button></div></form></dialog><dialog id="cad-part"><form id="cad-form">
+</main>
+<main id="import-page" hidden>
+  <div class="import-title">
+    <div><h1>Import files</h1><p>Add your model and its meshes here, together or a few at a time.</p></div>
+    <button id="back-to-studio" type="button">Back to simulation</button>
+  </div>
+  <div class="import-layout">
+    <section class="panel file-panel" aria-labelledby="file-heading">
+      <div id="drop-files" class="drop-zone">
+        <h2 id="file-heading">Add model files</h2>
+        <p>Drop files here or select them from your device.</p>
+        <label class="upload primary">Choose files<input id="open" type="file" multiple accept=".zip,.mjz,.xml,.urdf,.step,.stp,.igs,.iges,.obj,.stl,.glb,.msh,.png,.jpg,.jpeg,.hfield,.bin,.mtl" hidden></label>
+      </div>
+      <div class="file-heading"><h2>Files added</h2><button id="clear-import" type="button" disabled>Clear all</button></div>
+      <ul id="import-files" aria-label="Files added"></ul>
+      <p id="file-summary">No files added yet.</p>
+    </section>
+    <section class="panel import-settings" aria-labelledby="import-settings-heading">
+      <h2 id="import-settings-heading">Model setup</h2>
+      <label>Main model<select id="import-entry" disabled></select></label>
+      <label id="import-units-label" hidden>STL and OBJ export units<select id="mesh-units" aria-label="STL and OBJ units"><option value="m">Meters</option><option value="mm">Millimeters</option><option value="in">Inches</option></select></label>
+      <p id="import-guidance">Add a MuJoCo project, an Onshape URDF with its meshes, or one or more CAD files.</p>
+      <button id="import-run" class="primary" type="button" disabled>Open in simulator</button>
+      <p id="import-status" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+</main><dialog id="motor"><form id="motor-form"><h2>Add Kraken X60</h2><label>Output shaft<select name="shaft" required></select></label><label>Motor name<input name="name" value="Kraken_new" required></label><label>Motor turns per shaft turn<input name="reduction" type="number" min=".001" step="any" value="3" required></label><label>Motor current limit (A)<input name="limit" type="number" min=".1" max="366" step="any" value="40" required></label><p id="motor-error" role="alert"></p><div><button type="button" id="cancel-motor">Cancel</button> <button class="primary">Add motor</button></div></form></dialog><dialog id="cad-part"><form id="cad-form">
 <h2>Set part motion</h2>
 <label>Part<select name="part" required></select></label>
 <label>Motion<select name="kind"><option value="hinge">Hinge</option><option value="slide">Slide</option><option value="free">Free fall</option><option value="fixed">Fixed</option></select></label>
