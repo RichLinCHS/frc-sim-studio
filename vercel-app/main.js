@@ -30,6 +30,7 @@ const rotation = new THREE.Matrix4();
 const raycaster = new THREE.Raycaster();
 const cursor = new THREE.Vector2();
 let selectedPart = null, selectMode = false, pointerStart = null;
+let needsRender = true;
 let foamMode = false, foamDrag = null, foamBody = -1;
 const dragPlane = new THREE.Plane();
 const dragPoint = new THREE.Vector3();
@@ -87,6 +88,7 @@ function makeObjects() {
 }
 
 function syncPose() {
+  needsRender = true;
   const positions = data.geom_xpos;
   const matrices = data.geom_xmat;
   for (const {i, object} of drawn) {
@@ -118,7 +120,7 @@ function buildInputs() {
     slider.min = model.actuator_ctrllimited[i] ? model.actuator_ctrlrange[2*i] : -12;
     slider.max = model.actuator_ctrllimited[i] ? model.actuator_ctrlrange[2*i+1] : 12;
     slider.value = data.ctrl[i];
-    slider.oninput = () => { data.ctrl[i] = Number(slider.value); };
+    slider.oninput = () => { data.ctrl[i] = Number(slider.value); readings(); };
     const reading = document.createElement("small");
     card.append(label, slider, reading);
     byId("controls").append(card);
@@ -176,7 +178,7 @@ function positionJointMarkers() {
     }
   }
 }
-byId("show-joints").onchange = event => { byId("joint-markers").hidden = !event.target.checked; };
+byId("show-joints").onchange = event => { byId("joint-markers").hidden = !event.target.checked; needsRender = true; };
 function pause() {
   running = false;
   byId("run").textContent = "Run";
@@ -219,6 +221,7 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false, compil
   setupFoamDrag();
   if (!preserveCamera) setSelectionMode(false);
   selectPart(previousPart);
+  readings();
 }
 
 function readings() {
@@ -239,14 +242,18 @@ function animate(now) {
   requestAnimationFrame(animate);
   const elapsed = Math.min(.04, (now - previous) / 1000);
   previous = now;
+  if (byId("studio-page").hidden) return;
   if (model && running) {
     carry += elapsed;
     for (let n = 0; carry >= timestep && n < 80; n++, carry -= timestep) physics.mj_step(model, data);
     syncPose();
   }
-  if (model) readings();
-  renderer.render(world, camera);
-  if (model && byId("show-joints").checked) positionJointMarkers();
+  if (running) readings();
+  if (needsRender) {
+    renderer.render(world, camera);
+    if (model && byId("show-joints").checked) positionJointMarkers();
+    needsRender = false;
+  }
 }
 
 function starterModel() {
@@ -269,6 +276,7 @@ byId("reset").onclick = () => {
   for (const item of motors) item.slider.value = 0;
   carry = 0;
   syncPose();
+  readings();
 };
 function compileInBackground(files, entry, units, progress, signal) {
   return new Promise((resolve, reject) => {
@@ -344,6 +352,7 @@ function partDescription(name) {
 }
 
 function selectPart(name) {
+  needsRender = true;
   const id = partId(name);
   selectedPart = id > 0 ? name : null;
   for (const item of drawn) {
@@ -555,10 +564,12 @@ try {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
   viewport.append(renderer.domElement);
   orbit = new OrbitControls(camera, renderer.domElement);
+  orbit.addEventListener("change", () => { needsRender = true; });
   new ResizeObserver(() => {
     camera.aspect = viewport.clientWidth / Math.max(1, viewport.clientHeight);
     camera.updateProjectionMatrix();
     renderer.setSize(viewport.clientWidth, viewport.clientHeight, false);
+    needsRender = true;
   }).observe(viewport);
   physics = await loadEngine();
   starterModel();
