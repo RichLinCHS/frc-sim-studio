@@ -2,9 +2,7 @@ import {strFromU8, strToU8} from "fflate";
 import {compile} from "./model.js";
 import {finishUrdf} from "./cad.js";
 
-const simpleName = value => value.toLowerCase().replace(/[^a-z0-9]/g, "");
-const stem = path => path.split("/").at(-1).replace(/\.[^.]+$/, "");
-const meshError = /mesh volume is too small:\s*([^\r\n]+?)(?:\.\s*Try|\r?\n|$)/i;
+const meshError = /mesh volume is too small/i;
 const vertices = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
 const faces = [[0,2,1],[0,3,2],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]];
 
@@ -20,18 +18,24 @@ function proxy(path) {
   return bytes;
 }
 
-function shellAssets(xml, repaired) {
-  const changed = new Set();
-  const patched = xml.replace(/<mesh\b[^>]*>/g, asset => {
-    const file = /\bfile="([^"]+)"/.exec(asset)?.[1];
-    const name = /\bname="([^"]+)"/.exec(asset)?.[1];
-    const key = repaired.find(item => item.path === file || simpleName(stem(item.path)) === simpleName(stem(file || name || "")));
-    if (!key) return asset;
-    changed.add(key.path);
+function meshPaths(urdf, files) {
+  const paths = new Set();
+  for (const match of urdf.matchAll(/<mesh\b[^>]*\bfilename="([^"]+)"/g)) {
+    const path = match[1].replace(/&(?:amp|lt|gt|quot|apos);/g, entity =>
+      ({"&amp;":"&", "&lt;":"<", "&gt;":">", "&quot;":'"', "&apos;":"'"}[entity]));
+    if (Object.hasOwn(files, path) && /\.(?:obj|stl)$/i.test(path)) paths.add(path);
+  }
+  return paths;
+}
+
+function shellAssets(xml) {
+  let count = 0;
+  const patched = xml.replace(/<mesh\b[^>]*\bfile="[^"]+\.(?:obj|stl)"[^>]*>/gi, asset => {
+    count++;
     return asset.replace(/\s+inertia="[^"]*"/, "").replace(/\s*\/?>$/, ' inertia="shell"$&');
   });
-  if (changed.size !== repaired.length) throw Error("Could not map every thin mesh to a MuJoCo asset.");
-  return patched;
+  if (!count) throw Error("Could not locate the mesh assets for shell inertia.");
+  return {patched, count};
 }
 
 const massError = /mass and inertia of moving bodies must be larger than mjMINVAL[\s\S]*?Element name ['"]([^'"]+)['"]/i;
@@ -63,7 +67,7 @@ function emptyCylindricalLinks(xml) {
 }
 export function compileUrdf(engine, files, entry, progress) {
   const working = {...files};
-  const repaired = [];
+  let proxies = null;
   const estimatedLinks = new Set();
   let model;
   for (;;) {
@@ -90,15 +94,11 @@ export function compileUrdf(engine, files, entry, progress) {
           continue;
         }
       }
-      const name = meshError.exec(message)?.[1]?.trim();
-      if (!name || repaired.length >= 64) throw error;
-      const matches = Object.keys(files).filter(path => /\.(?:obj|stl)$/i.test(path)
-        && simpleName(stem(path)) === simpleName(name));
-      if (matches.length !== 1 || repaired.some(item => item.path === matches[0])) throw error;
-      const path = matches[0];
-      repaired.push({name, path});
-      working[path] = proxy(path);
-      progress("Applying shell inertia to thin meshes (" + repaired.length + ")…");
+      if (proxies || !meshError.test(message)) throw error;
+      proxies = meshPaths(strFromU8(working["source.urdf"]), files);
+      if (!proxies.size) throw error;
+      progress("Preparing shell inertia in one batch for " + proxies.size + " mesh files…");
+      for (const path of proxies) working[path] = proxy(path);
     }
   }
   try {
@@ -106,12 +106,13 @@ export function compileUrdf(engine, files, entry, progress) {
     if (estimatedLinks.size) {
       imported.notice += ` Estimated inertia for ${[...estimatedLinks].join(", ")}. Verify these before using torque results.`;
     }
-    if (!repaired.length) return {imported, model};
-    for (const {path} of repaired) imported.files[path] = files[path];
-    imported.files[imported.entry] = strToU8(shellAssets(strFromU8(imported.files[imported.entry]), repaired));
-    progress("Compiling with the original thin meshes…");
+    if (!proxies) return {imported, model};
+    for (const path of proxies) imported.files[path] = files[path];
+    const {patched, count} = shellAssets(strFromU8(imported.files[imported.entry]));
+    imported.files[imported.entry] = strToU8(patched);
+    progress("Compiling the original meshes with shell inertia…");
     const restored = compile(engine, imported.files, imported.entry);
-    imported.notice += ` Used shell inertia for ${repaired.length} thin ${repaired.length === 1 ? "mesh" : "meshes"}.`;
+    imported.notice += ` Applied shell inertia to ${count} mesh assets in one batch. Verify mass properties inferred from meshes before using torque results.`;
     model.delete();
     return {imported, model: restored};
   } catch (error) {
