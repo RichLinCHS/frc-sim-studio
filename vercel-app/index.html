@@ -3,7 +3,7 @@
 <body><header><strong>FRC Sim Studio</strong><div><button id="starter">Starter model</button><button id="open-project">Import files</button><button id="save">Save ZIP</button></div></header>
 <main id="studio-page"><h1 id="title">Single roller</h1><div class="layout"><section class="panel view">
 <div id="canvas"><div id="joint-markers" hidden></div></div><div class="transport"><button id="run" class="primary">Run</button><button id="reset">Reset</button><button id="pick-parts" type="button" aria-pressed="false">Select parts</button><label class="joint-toggle"><input id="show-joints" type="checkbox"> Joint labels</label><button id="add-foam" type="button" hidden>Add foam roller</button><button id="drag-foam" type="button" hidden aria-pressed="false">Move game piece</button><span id="time">0.00 s</span></div></section>
-<aside class="panel"><div id="cad-actions" hidden><button id="edit-part">Choose part by name</button></div><section id="part-selection" hidden aria-label="Selected part"><h2 id="part-name"></h2><p id="part-motion" role="status"></p><div id="part-actions" hidden><button id="keep-part-fixed" type="button">Keep fixed</button><button id="set-part-motion" class="primary" type="button">Set motion</button></div><form id="compliance-form" hidden><label for="contact-profile">Contact compliance</label><select id="contact-profile" required><option value="">Choose softness</option><option value="firm">Firm</option><option value="wheel">Compliant wheel</option><option value="foam">Soft foam</option></select><button type="submit">Apply softness</button><small id="compliance-status" role="status"></small></form></section><div class="section-head"><h2>Motor controls</h2><button id="add-motor">Add Kraken</button></div><div id="controls"></div><h2>Transmission</h2><div id="stages"></div>
+<aside class="panel"><div id="cad-actions" hidden><button id="edit-part">Choose part by name</button></div><section id="part-selection" hidden aria-label="Selected part"><h2 id="part-name"></h2><p id="part-motion" role="status"></p><div id="part-actions" hidden><button id="keep-part-fixed" type="button">Keep fixed</button><button id="set-part-motion" class="primary" type="button">Set motion</button></div><form id="compliance-form" hidden><label for="contact-profile">Contact compliance</label><select id="contact-profile" required><option value="">Choose softness</option><option value="firm">Firm</option><option value="wheel">Compliant wheel</option><option value="foam">Soft foam</option></select><button type="submit">Apply softness</button><small id="compliance-status" role="status"></small></form><button id="plate-load" type="button">Plate material &amp; load</button></section><div class="section-head"><h2>Motor controls</h2><button id="add-motor">Add Kraken</button></div><div id="controls"></div><h2>Transmission</h2><div id="stages"></div>
 <form id="ratio-form"><div class="pair"><label>Driver<select name="driver"></select></label><span>:</span><label>Driven<select name="driven"></select></label></div>
 <label>Driver : driven ratio<input name="ratio" placeholder="16:32" value="1:1" required></label>
 <label class="inline"><input type="checkbox" name="reverse" checked> Reverse direction</label><button id="apply" class="primary">Apply ratio</button></form>
@@ -53,5 +53,23 @@
 <label>Local pivot in meters<input name="pivot" value="0 0 0" required></label>
 <label>Mass (kg)<input name="mass" type="number" min=".001" step="any" value="1" required></label>
 <p id="cad-error" role="alert"></p><div><button id="cancel-cad" type="button">Cancel</button> <button class="primary">Apply</button></div>
+</form></dialog>
+<dialog id="plate-dialog"><form id="plate-form">
+<h2>Plate material &amp; load</h2><p id="plate-part"></p>
+<p>Estimate out-of-plane bending for a rectangular plate strip clamped at one end, with a point load at the other.</p>
+<button id="plate-aluminum" type="button">Use typical 6061-T6 aluminum values</button>
+<div class="plate-fields">
+<label>Elastic modulus (GPa)<input name="modulus" type="number" required min="0.001" step="any"></label>
+<label>Yield strength (MPa)<input name="yieldStrength" type="number" required min="0.001" step="any"></label>
+<label>Thickness (mm)<input name="thickness" type="number" required min="0.001" step="any"></label>
+<label>Effective width (mm)<input name="width" type="number" required min="0.001" step="any"></label>
+<label>Clamp to load distance (mm)<input name="span" type="number" required min="0.001" step="any"></label>
+<label>Transverse load (N)<input name="force" type="number" required min="0" step="any"></label>
+</div>
+<label>Plate normal for contact sampling<select name="axis"><option value="0">Local X</option><option value="1">Local Y</option><option value="2" selected>Local Z</option></select></label>
+<button id="plate-sample" type="button">Use current contact force</button>
+<small>Samples net contact on this body along the selected axis. Bearing and joint reactions require a force you enter.</small>
+<p id="plate-result" role="status"></p>
+<div><button id="plate-close" type="button">Close</button> <button class="primary">Calculate &amp; keep settings</button></div>
 </form></dialog>
 <script type="module" src="/main.js"></script></body></html>

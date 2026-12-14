@@ -6,6 +6,7 @@ import {changeCompliance, contactProfiles, partContacts} from "./compliance.js";
 import {prepareUrdf, jointEditParts, setJoint} from "./cad.js";
 import {mountImportPage} from "./import-page.js";
 import starter from "./starter.xml?raw";
+import {plateEstimate, readPlateSettings, samplePlateContact, savePlateSettings} from "./plate-load.js";
 import "./style.css";
 
 const byId = id => document.getElementById(id);
@@ -390,6 +391,52 @@ byId("compliance-form").onsubmit = event => {
   } catch (error) {
     byId("compliance-status").textContent = error.message;
   }
+};
+
+const plateForm = byId("plate-form");
+const plateInputs = ["modulus", "yieldStrength", "thickness", "width", "span", "force"];
+const plateUnits = new Intl.NumberFormat(undefined, {maximumSignificantDigits: 4});
+const plateResult = byId("plate-result");
+
+byId("plate-load").onclick = () => {
+  if (!selectedPart) return;
+  pause();
+  const saved = readPlateSettings(files, entry, selectedPart);
+  byId("plate-part").textContent = byId("part-name").textContent;
+  for (const key of plateInputs) plateForm.elements[key].value = saved?.[key] ?? "";
+  plateForm.elements.axis.value = saved?.axis ?? "2";
+  plateResult.textContent = "";
+  byId("plate-dialog").showModal();
+};
+byId("plate-close").onclick = () => byId("plate-dialog").close();
+byId("plate-aluminum").onclick = () => {
+  plateForm.elements.modulus.value = "68.9";
+  plateForm.elements.yieldStrength.value = "276";
+};
+byId("plate-sample").onclick = () => {
+  try {
+    const force = samplePlateContact(physics, model, data, partId(selectedPart), Number(plateForm.elements.axis.value));
+    plateForm.elements.force.value = force.toPrecision(5);
+    plateResult.textContent = "Sampled " + plateUnits.format(force) + " N of net contact force.";
+  } catch (error) {
+    plateResult.textContent = error.message;
+  }
+};
+plateForm.onsubmit = event => {
+  event.preventDefault();
+  const settings = Object.fromEntries(plateInputs.map(key => [key, plateForm.elements[key].valueAsNumber]));
+  settings.axis = Number(plateForm.elements.axis.value);
+  const {stress, deflection, yieldLoad} = plateEstimate(settings);
+  if (![stress, deflection, yieldLoad].every(Number.isFinite)) {
+    plateResult.textContent = "Enter finite material properties, dimensions, and load.";
+    return;
+  }
+  files = savePlateSettings(files, entry, selectedPart, settings);
+  plateResult.textContent = plateUnits.format(stress) + " MPa bending stress · "
+    + plateUnits.format(deflection) + " mm elastic tip deflection · "
+    + plateUnits.format(yieldLoad) + " N estimated first-yield load. "
+    + (stress >= settings.yieldStrength ? "At or above yield. The elastic deflection estimate is outside its range. " : "")
+    + "Use Save ZIP to keep these settings.";
 };
 
 function setSelectionMode(enabled) {

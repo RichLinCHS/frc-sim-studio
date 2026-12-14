@@ -47,3 +47,9 @@ dialog::backdrop{background:#080c15bf}.section-head{display:flex;justify-content
 #canvas.dragging-foam canvas:active{cursor:grabbing}
 #import-time{font-size:13px;color:var(--ink);margin:5px 0 0;font-variant-numeric:tabular-nums}
 #compliance-form:not([hidden]){display:grid;gap:.4rem;margin-top:.7rem}#compliance-form small:empty{display:none}
+#plate-load{margin-top:.65rem}
+#plate-dialog{width:min(36rem,calc(100% - 2rem));max-height:90dvh;overflow:auto}
+#plate-form{display:grid;gap:.6rem}
+#plate-form p{margin:0}
+.plate-fields{display:grid;gap:.6rem;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr))}
+.plate-fields input{width:100%;box-sizing:border-box}
