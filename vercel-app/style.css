@@ -38,3 +38,7 @@ dialog::backdrop{background:#080c15bf}.section-head{display:flex;justify-content
 #dependency-list li{display:grid;gap:2px;border-top:1px solid var(--line);padding:6px 0;overflow-wrap:anywhere}
 #dependency-list small{color:var(--ink)}
 .import-actions{display:flex;gap:8px;flex-wrap:wrap}
+#canvas{position:relative}
+#joint-markers{position:absolute;inset:0;z-index:1;pointer-events:none}
+#joint-markers span{position:absolute;transform:translate(-50%,-110%);padding:2px 6px;background:#122e37ed;border:1px solid #6ad7c3;border-radius:99px;color:#ccfff4;font-size:11px;font-weight:650;max-width:145px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.joint-toggle{display:flex;align-items:center;gap:4px;color:var(--ink);font-size:13px}

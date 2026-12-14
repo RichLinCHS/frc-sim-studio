@@ -52,3 +52,8 @@ The import runs in a background worker and shows stages for CAD conversion,
 MuJoCo compilation, and drawing the result. Use Cancel import to stop the
 background work while keeping the selected files. The compiled model is
 passed to the viewer so a URDF does not have to be compiled a second time.
+
+If a URDF contains a thin belt or sheet mesh with too little solid volume,
+the importer tries shell inertia for the identified mesh and reports the
+adjustment. The resulting model retains the uploaded mesh and its URDF
+joints. A belt mesh still needs shaft relationships to transmit motion.

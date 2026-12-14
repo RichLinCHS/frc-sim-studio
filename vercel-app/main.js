@@ -13,6 +13,7 @@ const status = byId("status");
 const ratioForm = byId("ratio-form");
 const KT = 7.09 / 366;
 let physics, model, data, files, entry, timestep, running = false;
+let jointMarkers = [];
 let drawn = [], drawGroup = new THREE.Group(), motors = [];
 const world = new THREE.Scene();
 world.background = new THREE.Color(0x111c2c);
@@ -124,6 +125,7 @@ function buildInputs() {
     physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, i)).filter(name => name && name.startsWith("cad_"));
   byId("cad-actions").hidden = !cadNames.length;
   byId("cad-form").elements.part.replaceChildren(...cadNames.map(name => new Option(name, name)));
+  buildJointMarkers();
   const joints = Array.from({length: model.njnt}, (_, i) => model.jnt_type[i] === 3
     ? physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, i) : "").filter(Boolean);
   for (const select of [ratioForm.elements.driver, ratioForm.elements.driven]) {
@@ -140,6 +142,38 @@ function buildInputs() {
   }).join("\n") || "No transmission stages";
 }
 
+function buildJointMarkers() {
+  jointMarkers = [];
+  const layer = byId("joint-markers");
+  layer.replaceChildren();
+  for (let index = 0; index < model.njnt; index++) {
+    if (![2, 3].includes(model.jnt_type[index])) continue;
+    const name = physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, index);
+    if (!name) continue;
+    const element = document.createElement("span");
+    const roller = /^roller_([1-5])$/i.exec(name);
+    element.textContent = roller ? "R" + roller[1] : name.replace(/^dof_/, "").replaceAll("_", " ");
+    element.title = name;
+    layer.append(element);
+    jointMarkers.push({index, element});
+  }
+  byId("show-joints").disabled = !jointMarkers.length;
+}
+
+const projectedJoint = new THREE.Vector3();
+function positionJointMarkers() {
+  const anchors = data.xanchor;
+  for (const {index, element} of jointMarkers) {
+    const offset = index * 3;
+    projectedJoint.set(anchors[offset], anchors[offset + 1], anchors[offset + 2]).project(camera);
+    element.hidden = Math.abs(projectedJoint.x) > .97 || Math.abs(projectedJoint.y) > .97 || Math.abs(projectedJoint.z) > 1;
+    if (!element.hidden) {
+      element.style.left = (projectedJoint.x * .5 + .5) * 100 + "%";
+      element.style.top = (.5 - projectedJoint.y * .5) * 100 + "%";
+    }
+  }
+}
+byId("show-joints").onchange = event => { byId("joint-markers").hidden = !event.target.checked; };
 function pause() {
   running = false;
   byId("run").textContent = "Run";
@@ -208,6 +242,7 @@ function animate(now) {
   }
   if (model) readings();
   renderer.render(world, camera);
+  if (model && byId("show-joints").checked) positionJointMarkers();
 }
 
 function starterModel() {

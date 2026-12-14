@@ -1,5 +1,6 @@
 import {compile, loadEngine} from "./model.js";
-import {finishUrdf, importProject} from "./cad.js";
+import {importProject} from "./cad.js";
+import {compileUrdf} from "./urdf-shell.js";
 
 self.onmessage = async ({data}) => {
   let model;
@@ -11,8 +12,7 @@ self.onmessage = async ({data}) => {
     let imported;
     progress(urdf ? "Compiling URDF joints and meshes…" : "Reading model and converting geometry…");
     if (urdf) {
-      model = compile(engine, files, "source.urdf");
-      imported = finishUrdf(engine, files, entry, model);
+      ({model, imported} = compileUrdf(engine, files, entry, progress));
     } else {
       imported = await importProject(engine, files, units, undefined, entry);
       progress("Compiling the model in MuJoCo…");
