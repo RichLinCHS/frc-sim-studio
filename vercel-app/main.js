@@ -387,7 +387,7 @@ mountImportPage({
 });
 byId("save").onclick = () => {
   if (!files) return;
-  const url = URL.createObjectURL(new Blob([saveZip(files)], {type: "application/zip"}));
+  const url = URL.createObjectURL(new Blob([saveZip(files, entry)], {type: "application/zip"}));
   const link = document.createElement("a");
   link.href = url;
   const projectName = byId("title").textContent.trim()

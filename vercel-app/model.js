@@ -44,8 +44,10 @@ export function loadCompiled(engine, bytes) {
   }
 }
 
-export function saveZip(files) {
-  return zipSync(files, {level: 3});
+export function saveZip(files, entry) {
+  const archive = entry && !entry.includes("/") && !Object.hasOwn(files, "model.xml")
+    ? {...files, "model.xml": files[entry]} : files;
+  return zipSync(archive, {level: 3});
 }
 
 export function changeRatio(files, entry, driver, driven, ratio, reverse) {
