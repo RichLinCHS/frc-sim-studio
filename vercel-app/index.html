@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>FRC Sim Studio</title></head>
-<body><header><strong>FRC Sim Studio</strong><div><button id="starter">Starter model</button><button id="open-project">Import files</button><button id="save">Save simulation ZIP</button></div></header>
+<body><header><strong>FRC Sim Studio</strong><div><button id="starter">Starter model</button><button id="open-project">Import files</button><button id="save">Save MuJoCo ZIP</button></div></header>
 <main id="studio-page"><h1 id="title">Single roller</h1><div class="layout"><section class="panel view">
 <div id="canvas"><div id="joint-markers" hidden></div></div><div class="transport"><button id="run" class="primary">Run</button><button id="reset">Reset</button><button id="pick-parts" type="button" aria-pressed="false">Select parts</button><label class="joint-toggle"><input id="show-joints" type="checkbox"> Joint labels</label><label class="joint-toggle"><input id="solid-view" type="checkbox"> Solid view</label><button id="add-foam" type="button" hidden>Add foam roller</button><button id="drag-foam" type="button" hidden aria-pressed="false">Move game piece</button><span id="time">0.00 s</span></div></section>
 <aside class="panel">
@@ -8,7 +8,7 @@
 <p id="setup-summary"></p>
 <ul id="setup-next" aria-label="Setup remaining" hidden></ul>
 <ul id="pending-collisions" hidden></ul>
-<button id="apply-collisions" type="button" hidden>Build queued shapes</button>
+<button id="add-floor" type="button">Add floor</button> <button id="intake-motors" type="button">Set up intake motors</button> <button id="apply-collisions" type="button" hidden>Build queued shapes</button>
 </section><div id="cad-actions" hidden><button id="edit-part">Choose part by name</button></div><section id="part-selection" hidden aria-label="Selected part"><h2 id="part-name"></h2><p id="part-motion" role="status"></p><div id="part-actions" hidden><button id="keep-part-fixed" type="button">Keep fixed</button><button id="set-part-motion" class="primary" type="button">Set motion</button></div><form id="compliance-form" hidden><label for="contact-profile">Contact compliance</label><select id="contact-profile" required><option value="">Choose softness</option><option value="firm">Firm</option><option value="wheel">Compliant wheel</option><option value="foam">Soft foam</option></select><button type="submit">Apply softness</button><small id="compliance-status" role="status"></small></form><div id="part-drive-actions" hidden>
 <p id="part-drive-joint"></p>
 <button id="drive-selected" type="button">Add Kraken here</button>
@@ -75,7 +75,18 @@
 <p id="collision-error" role="alert"></p>
 <div><button id="collision-close" type="button">Cancel</button> <button class="primary">Queue shape</button></div>
 </form></dialog>
-<dialog id="collision-build"><h2>Building collision shapes</h2><p id="collision-progress" role="status"></p><button id="cancel-collision-build" type="button">Cancel build</button></dialog>
+<dialog id="collision-build"><h2 id="rebuild-heading">Updating simulation</h2><p id="collision-progress" role="status"></p><button id="cancel-collision-build" type="button">Cancel build</button></dialog>
+<dialog id="intake-motor-dialog"><form id="intake-motor-form">
+<h2>Set up intake motors</h2>
+<label>Pivot hinge<select name="pivot" required></select></label>
+<label>Pivot reduction per motor<input name="pivotRatio" type="number" min=".001" step="any" required value="25"></label>
+<label>Roller drive hinge<select name="roller" required></select></label>
+<label>Roller motor reduction<input name="rollerRatio" type="number" min=".001" step="any" required value="1"></label>
+<label>Current limit per motor (A)<input name="amps" type="number" min=".1" max="366" step="any" required value="40"></label>
+<p>Two Krakens share the pivot hinge. Choose the roller motor input hinge and set any downstream ratios in Transmission.</p>
+<p id="intake-motor-error" role="alert"></p>
+<div><button id="cancel-intake-motors" type="button">Cancel</button> <button class="primary">Add three motors</button></div>
+</form></dialog>
 <dialog id="plate-dialog"><form id="plate-form">
 <h2>Plate material &amp; load</h2><p id="plate-part"></p>
 <p>Estimate out-of-plane bending for a rectangular plate strip clamped at one end, with a point load at the other.</p>

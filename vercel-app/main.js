@@ -396,13 +396,12 @@ byId("save").onclick = () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
-ratioForm.onsubmit = event => {
+ratioForm.onsubmit = async event => {
   event.preventDefault();
   try {
     const e = ratioForm.elements;
     const next = changeRatio(files, entry, e.driver.value, e.driven.value, e.ratio.value, e.reverse.checked);
-    openProject(next, entry, byId("title").textContent, true);
-    message("Ratio applied. Set the motor voltage and press Run.");
+    if (await rebuildProject(next, "Applying the transmission ratio")) message("Ratio applied. Set the motor voltage and press Run.");
   } catch (error) { message(String(error), true); }
 };
 
@@ -498,6 +497,8 @@ function renderPhysicsSetup() {
   if (!contactBodies.size) next.push("Add collision shapes to wheels, plates, and ramps.");
   if (!motorCount) next.push("Select a drive joint and assign its motor.");
   if (foamBody < 0) next.push("Add a foam roller if you want to test pickup.");
+  byId("add-floor").hidden = groundedPlane() >= 0;
+  byId("intake-motors").hidden = ratioForm.elements.driver.options.length < 2;
   const nextList = byId("setup-next");
   nextList.replaceChildren(...next.map(text => {
     const row = document.createElement("li");
@@ -595,33 +596,42 @@ collisionForm.onsubmit = event => {
   byId("collision-dialog").close();
 };
 
-byId("apply-collisions").onclick = async () => {
-  if (!pendingCollisions.length) return;
+async function rebuildProject(next, heading) {
   pause();
   const progress = byId("collision-progress");
   const dialog = byId("collision-build");
   const controller = new AbortController();
   dialog.oncancel = event => { event.preventDefault(); controller.abort(); };
   byId("cancel-collision-build").onclick = () => controller.abort();
-  progress.textContent = "Preparing the selected parts…";
+  byId("rebuild-heading").textContent = heading;
+  progress.textContent = "Preparing model…";
   dialog.showModal();
   try {
-    const next = addCollisionShapes(files, entry, pendingCollisions);
     const {imported, binary, model: compiled} = await compileInBackground(next, entry, "m",
       stage => { progress.textContent = stage; }, controller.signal);
     if (controller.signal.aborted) {
       compiled?.delete();
-      return;
+      return false;
     }
     openProject(imported.files, imported.entry, byId("title").textContent, true, compiled || loadCompiled(physics, binary));
-    pendingCollisions.length = 0;
-    renderPhysicsSetup();
-    message("Collision shapes added. Turn on Solid view to inspect them, or save the project ZIP.");
+    return true;
   } catch (error) {
-    if (error.name !== "AbortError") message(error.message || String(error), true);
+    if (error.name !== "AbortError") throw error;
+    return false;
   } finally {
     dialog.close();
   }
+}
+
+byId("apply-collisions").onclick = async () => {
+  if (!pendingCollisions.length) return;
+  try {
+    const next = addCollisionShapes(files, entry, pendingCollisions);
+    if (!await rebuildProject(next, "Building collision shapes")) return;
+    pendingCollisions.length = 0;
+    renderPhysicsSetup();
+    message("Collision shapes added. Turn on Solid view to inspect them, or save the project ZIP.");
+  } catch (error) { message(error.message || String(error), true); }
 };
 
 const plateForm = byId("plate-form");
@@ -709,23 +719,57 @@ function setFoamMode(enabled) {
   if (orbit) orbit.enabled = !enabled && !selectMode;
 }
 
-byId("add-foam").onclick = () => {
+function groundedPlane() {
+  for (let i = 0; i < model.ngeom; i++) {
+    if (model.geom_type[i] === 0 && model.geom_bodyid[i] === 0 &&
+        (model.geom_contype[i] || model.geom_conaffinity[i])) return i;
+  }
+  return -1;
+}
+
+function assemblyBounds() {
+  const bounds = new THREE.Box3();
+  for (const item of drawn) if (item.type !== 0 && model.geom_group[item.i] !== 3) bounds.expandByObject(item.object);
+  return bounds;
+}
+
+function appendFloor(xml, worldbody, height) {
+  const floor = worldbody.appendChild(xml.createElement("geom"));
+  for (const [key, value] of Object.entries({type:"plane", size:"0 0 .05", pos:"0 0 " + height,
+    rgba:".22 .28 .35 1", contype:"1", conaffinity:"7", priority:"3", solref:".004 1"})) {
+    floor.setAttribute(key, value);
+  }
+}
+
+byId("add-floor").onclick = async () => {
+  if (groundedPlane() >= 0) return;
+  try {
+    const xml = new DOMParser().parseFromString(strFromU8(files[entry]), "application/xml");
+    const root = xml.documentElement;
+    const worldbody = root.querySelector(":scope > worldbody") || root.appendChild(xml.createElement("worldbody"));
+    const bounds = assemblyBounds();
+    appendFloor(xml, worldbody, bounds.isEmpty() ? 0 : bounds.min.z - .002);
+    const next = {...files, [entry]: strToU8(new XMLSerializer().serializeToString(xml))};
+    if (await rebuildProject(next, "Adding the floor")) message("Added a floor under the assembly.");
+  } catch (error) { message(error.message || String(error), true); }
+};
+
+byId("add-foam").onclick = async () => {
   try {
     const xml = new DOMParser().parseFromString(strFromU8(files[entry]), "application/xml");
     const root = xml.documentElement;
     const worldbody = root.querySelector(":scope > worldbody") || root.appendChild(xml.createElement("worldbody"));
     const bounds = new THREE.Box3();
     for (const item of drawn) if (item.type !== 0) bounds.expandByObject(item.object);
-    const ground = drawn.find(item => item.type === 0 && item.body === 0);
-    const floor = ground ? ground.object.position.z : bounds.isEmpty() ? 0 : bounds.min.z;
+    const ground = groundedPlane();
+    const floor = ground >= 0 ? data.geom_xpos[ground * 3 + 2] : bounds.isEmpty() ? 0 : bounds.min.z - .002;
     const center = bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3());
     const add = (parent, tag, attrs) => {
       const element = parent.appendChild(xml.createElement(tag));
       for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
       return element;
     };
-    if (!ground) add(worldbody, "geom", {type:"plane", size:"0 0 .05", pos:`0 0 ${floor}`,
-      rgba:".22 .28 .35 1", contype:"1", conaffinity:"7"});
+    if (ground < 0) appendFloor(xml, worldbody, floor);
     const foam = add(worldbody, "body", {name:"foam_piece",
       pos:`${center.x} ${bounds.isEmpty() ? -.2 : bounds.min.y-.14} ${floor+.0763}`});
     add(foam, "freejoint", {name:"foam_piece"});
@@ -733,7 +777,7 @@ byId("add-foam").onclick = () => {
       quat:".70710678 0 .70710678 0", mass:".22", rgba:".95 .47 .1 1",
       priority:"2", solref:".025 1", solimp:".15 .72 .022 .5 2", contype:"1", conaffinity:"7"});
     const next = {...files, [entry]: strToU8(new XMLSerializer().serializeToString(xml))};
-    openProject(next, entry, byId("title").textContent);
+    if (!await rebuildProject(next, "Adding the foam roller")) return;
     setFoamMode(true);
     message("Added a 6 × 18 inch foam roller with estimated mass 0.22 kg. Drag it to position it.");
   } catch (error) { message(String(error), true); }
@@ -839,34 +883,83 @@ viewport.addEventListener("pointerdown", event => {
 viewport.addEventListener("pointerup", pickPart);
 viewport.addEventListener("pointercancel", () => { pointerStart = null; });
 byId("set-part-motion").onclick = () => openPartForm(selectedPart);
-byId("keep-part-fixed").onclick = () => {
+byId("keep-part-fixed").onclick = async () => {
   try {
     if (!selectedPart) return;
+    if (partKind(partId(selectedPart)) === "fixed") {
+      message("The selected part is already fixed relative to its parent.");
+      return;
+    }
     byId("cad-form").elements.part.value = selectedPart;
     fillPartForm();
     const next = setJoint(files, entry, selectedPart, partKind(partId(selectedPart)), "fixed", "", "",
       Number(byId("cad-form").elements.mass.value));
-    openProject(next, entry, byId("title").textContent, true);
-    message("The selected part is now fixed.");
+    if (await rebuildProject(next, "Fixing the selected part")) message("The selected part is now fixed relative to its parent.");
   } catch (error) { message(String(error), true); }
 };
 byId("edit-part").onclick = () => openPartForm(selectedPart);
 byId("cad-form").elements.part.onchange = fillPartForm;
 byId("cad-form").elements.kind.onchange = updateMotionFields;
 byId("cancel-cad").onclick = () => byId("cad-part").close();
-byId("cad-form").onsubmit = event => {
+byId("cad-form").onsubmit = async event => {
   event.preventDefault();
   try {
     const e = event.currentTarget.elements;
     const name = e.part.value, kind = e.kind.value;
     const next = setJoint(files, entry, name, partKind(partId(name)), kind,
       e.axis.value, e.pivot.value, Number(e.mass.value));
-    openProject(next, entry, byId("title").textContent, true);
-    selectPart(name);
     byId("cad-part").close();
-    message("Part motion applied. Press Run to test.");
-  } catch (error) { byId("cad-error").textContent = String(error); }
+    if (await rebuildProject(next, "Updating part motion")) {
+      selectPart(name);
+      message("Part motion applied. Press Run to test.");
+    } else {
+      byId("cad-part").showModal();
+    }
+  } catch (error) {
+    const modal = byId("cad-part");
+    if (!modal.open) modal.showModal();
+    byId("cad-error").textContent = String(error);
+  }
 };
+const intakeMotors = byId("intake-motor-form");
+const intakeMotorDialog = byId("intake-motor-dialog");
+byId("intake-motors").onclick = () => {
+  const options = [...ratioForm.elements.driver.options];
+  for (const [key, preferred] of [["pivot", ["CAD_deployment_pivot", "pivot"]], ["roller", ["kraken_shaft"]]]) {
+    const field = intakeMotors.elements[key];
+    field.replaceChildren(new Option("Choose a hinge", ""), ...options.map(option => option.cloneNode(true)));
+    field.value = preferred.find(name => options.some(option => option.value === name)) || "";
+  }
+  byId("intake-motor-error").textContent = "";
+  intakeMotorDialog.showModal();
+};
+byId("cancel-intake-motors").onclick = () => intakeMotorDialog.close();
+intakeMotors.onsubmit = async event => {
+  event.preventDefault();
+  const e = intakeMotors.elements;
+  try {
+    if (e.pivot.value === e.roller.value) throw Error("Choose different hinges for pivot and roller drive.");
+    const amps = e.amps.valueAsNumber;
+    let next = files;
+    for (const [id, shaft, reduction] of [
+      ["Pivot_Kraken_1_V", e.pivot.value, e.pivotRatio.valueAsNumber],
+      ["Pivot_Kraken_4_V", e.pivot.value, e.pivotRatio.valueAsNumber],
+      ["Rollers_Kraken_3_V", e.roller.value, e.rollerRatio.valueAsNumber]
+    ]) {
+      next = addKraken(next, entry, shaft, id, reduction, amps);
+    }
+    intakeMotorDialog.close();
+    if (await rebuildProject(next, "Adding pivot and roller motors")) {
+      message("Added two pivot Krakens and one roller Kraken. Set your transmission links before running.");
+    } else {
+      intakeMotorDialog.showModal();
+    }
+  } catch (error) {
+    if (!intakeMotorDialog.open) intakeMotorDialog.showModal();
+    byId("intake-motor-error").textContent = error.message || String(error);
+  }
+};
+
 function openMotorForm(shaft) {
   byId("motor-error").textContent = "";
   if (shaft) byId("motor-form").elements.shaft.value = shaft;
@@ -883,15 +976,18 @@ for (const role of ["driver", "driven"]) {
   };
 }
 byId("cancel-motor").onclick = () => byId("motor").close();
-byId("motor-form").onsubmit = event => {
+byId("motor-form").onsubmit = async event => {
   event.preventDefault();
   try {
     const e = event.currentTarget.elements;
     const next = addKraken(files, entry, e.shaft.value, e.name.value, Number(e.reduction.value), Number(e.limit.value));
-    openProject(next, entry, byId("title").textContent, true);
     byId("motor").close();
-    message("Motor added. Set its voltage and press Run.");
-  } catch (error) { byId("motor-error").textContent = String(error); }
+    if (await rebuildProject(next, "Adding a Kraken motor")) message("Motor added. Set its voltage and press Run.");
+    else byId("motor").showModal();
+  } catch (error) {
+    if (!byId("motor").open) byId("motor").showModal();
+    byId("motor-error").textContent = String(error);
+  }
 };
 try {
   renderer = new THREE.WebGLRenderer({antialias: true});
