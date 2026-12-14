@@ -311,38 +311,77 @@ byId("reset").onclick = () => {
   syncPose();
   readings();
 };
-function compileInBackground(files, entry, units, progress, signal) {
+function importInWorker(payload, progress, signal) {
   return new Promise((resolve, reject) => {
-    const urdf = !!entry && /\.urdf$/i.test(entry);
-    const prepared = urdf ? prepareUrdf(files, entry) : files;
-    const worker = new Worker(new URL("./import-worker.js", import.meta.url), {type: "module"});
+    let worker;
+    let stage = "";
     const complete = (callback, value) => {
-      worker.terminate();
+      worker?.terminate();
       signal.removeEventListener("abort", cancel);
       callback(value);
     };
     const cancel = () => complete(reject, new DOMException("Import cancelled", "AbortError"));
-    if (signal.aborted) { cancel(); return; }
-    signal.addEventListener("abort", cancel, {once: true});
-    worker.onmessage = ({data}) => {
-      if (data.stage) progress(data.stage);
-      else if (data.error) complete(reject, new Error(data.error));
-      else complete(resolve, data);
+    const failed = (detail, startup = false) => {
+      const canRetry = startup || !stage || stage === "Starting the import engine…";
+      const description = canRetry ? "The background importer could not start."
+        : "The background importer stopped during " + stage.replace(/…$/, "").toLowerCase() + ".";
+      const error = new Error(description + (detail ? " " + detail : ""));
+      error.importWorkerStartup = canRetry;
+      complete(reject, error);
     };
-    worker.onerror = event => complete(reject, new Error(event.message || "The import worker stopped."));
-    worker.postMessage({files: prepared, entry, units, urdf});
+    if (signal.aborted) { cancel(); return; }
+    try {
+      worker = new Worker(new URL("./import-worker.js", import.meta.url), {type: "module"});
+      signal.addEventListener("abort", cancel, {once: true});
+      worker.onmessage = ({data}) => {
+        if (data.stage) {
+          stage = data.stage;
+          progress(stage);
+        } else if (data.error && stage === "Starting the import engine…") {
+          failed(data.error, true);
+        } else if (data.error) {
+          complete(reject, new Error(data.error));
+        } else {
+          complete(resolve, data);
+        }
+      };
+      worker.onerror = event => failed(event.message);
+      worker.onmessageerror = () => failed("The browser could not read the worker response.");
+      worker.postMessage(payload);
+    } catch (error) {
+      failed(error.message, true);
+    }
   });
+}
+
+async function compileInBackground(files, entry, units, progress, signal) {
+  const urdf = !!entry && /\.urdf$/i.test(entry);
+  const prepared = urdf ? prepareUrdf(files, entry) : files;
+  const payload = {files: prepared, entry, units, urdf};
+  try {
+    return await importInWorker(payload, progress, signal);
+  } catch (error) {
+    if (!error.importWorkerStartup) throw error;
+  }
+  progress("Background import is unavailable. Importing in this tab. The page may pause while MuJoCo compiles.");
+  const {compileImport} = await import("./import-pipeline.js");
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  signal.throwIfAborted();
+  return compileImport(physics, {...payload, files: {...prepared}}, () => {});
 }
 
 mountImportPage({
   ready: () => !!physics,
   pause,
   async open(files, entry, units, label, progress, signal) {
-    const {imported, binary} = await compileInBackground(files, entry, units, progress, signal);
+    const {imported, binary, model: compiled} = await compileInBackground(files, entry, units, progress, signal);
     progress("Drawing the model…");
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    if (signal.aborted) throw new DOMException("Import cancelled", "AbortError");
-    openProject(imported.files, imported.entry, label, false, loadCompiled(physics, binary));
+    if (signal.aborted) {
+      compiled?.delete();
+      signal.throwIfAborted();
+    }
+    openProject(imported.files, imported.entry, label, false, compiled || loadCompiled(physics, binary));
     message(imported.notice);
   },
 });
@@ -568,10 +607,13 @@ byId("apply-collisions").onclick = async () => {
   dialog.showModal();
   try {
     const next = addCollisionShapes(files, entry, pendingCollisions);
-    const {imported, binary} = await compileInBackground(next, entry, "m",
+    const {imported, binary, model: compiled} = await compileInBackground(next, entry, "m",
       stage => { progress.textContent = stage; }, controller.signal);
-    if (controller.signal.aborted) return;
-    openProject(imported.files, imported.entry, byId("title").textContent, true, loadCompiled(physics, binary));
+    if (controller.signal.aborted) {
+      compiled?.delete();
+      return;
+    }
+    openProject(imported.files, imported.entry, byId("title").textContent, true, compiled || loadCompiled(physics, binary));
     pendingCollisions.length = 0;
     renderPhysicsSetup();
     message("Collision shapes added. Turn on Solid view to inspect them, or save the project ZIP.");
