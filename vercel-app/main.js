@@ -351,7 +351,9 @@ byId("save").onclick = () => {
   const url = URL.createObjectURL(new Blob([saveZip(files)], {type: "application/zip"}));
   const link = document.createElement("a");
   link.href = url;
-  link.download = "FRC-Sim-Project.zip";
+  const projectName = byId("title").textContent.trim()
+    .replace(/[^a-z0-9_-]+/gi, "-").replace(/^-+|-+$|-simulation$/gi, "");
+  link.download = (projectName || "FRC") + "-simulation.zip";
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
@@ -453,7 +455,17 @@ function renderPhysicsSetup() {
   const motorCount = motors.filter(item => item.name !== "Foam_push_N").length;
   byId("setup-summary").textContent = model.njnt + " joints · " + motorCount
     + " actuators · " + contactBodies.size + " bodies with contact shapes";
-  byId("setup-collision-hint").hidden = contactBodies.size > 0;
+  const next = [];
+  if (!contactBodies.size) next.push("Add collision shapes to wheels, plates, and ramps.");
+  if (!motorCount) next.push("Select a drive joint and assign its motor.");
+  if (foamBody < 0) next.push("Add a foam roller if you want to test pickup.");
+  const nextList = byId("setup-next");
+  nextList.replaceChildren(...next.map(text => {
+    const row = document.createElement("li");
+    row.textContent = text;
+    return row;
+  }));
+  nextList.hidden = !next.length;
   const list = byId("pending-collisions");
   list.replaceChildren(...pendingCollisions.map((shape, index) => {
     const item = document.createElement("li");
