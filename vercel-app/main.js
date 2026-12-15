@@ -917,19 +917,27 @@ function prepareShaftHardware(sourceFiles, sourceEntry, model) {
       const bounds = shaftBounds(model, id);
       if (bounds.isEmpty()) continue;
       const center = bounds.getCenter(new THREE.Vector3());
+      const size = bounds.getSize(new THREE.Vector3());
+      const dimensions = [0, 1, 2].sort((a, b) => size.getComponent(a) - size.getComponent(b));
+      const diskAxis = size.getComponent(dimensions[0]) < .65 * size.getComponent(dimensions[1])
+        ? dimensions[0] : -1;
       const matches = shafts.flatMap(shaft => {
-        if (model.body_weldid[model.body_parentid[shaft.id]] !== carrier) return [];
+        const sameCarrier = model.body_weldid[model.body_parentid[shaft.id]] === carrier;
+        if (!sameCarrier && (!keyed || (!lockHinge && diskAxis < 0))) return [];
         const relative = relativeBodyPose(pose, id, shaft.id);
         const point = center.clone().applyQuaternion(relative.orientation).add(relative.position);
         const axis = new THREE.Vector3().fromArray(model.jnt_axis, shaft.joint * 3);
         const offset = point.clone().sub(new THREE.Vector3().fromArray(model.jnt_pos, shaft.joint * 3));
         const radial = offset.addScaledVector(axis, -offset.dot(axis)).length();
+        if (radial > (sameCarrier ? .002 : .00075)) return [];
         const localAxis = axis.clone().applyQuaternion(relative.orientation.clone().invert());
         if (lockHinge && Math.abs(localAxis.dot(new THREE.Vector3().fromArray(model.jnt_axis, joint * 3))) < .99) return [];
+        if (!sameCarrier && !lockHinge && Math.abs(localAxis.getComponent(diskAxis)) < .99) return [];
         const projectedHalf = (box, direction) => box.getSize(new THREE.Vector3()).dot(
           new THREE.Vector3(Math.abs(direction.x), Math.abs(direction.y), Math.abs(direction.z))) / 2;
         const axialDistance = Math.abs(point.clone().sub(shaft.bounds.getCenter(new THREE.Vector3())).dot(axis));
-        return radial <= .002 && axialDistance <= projectedHalf(shaft.bounds, axis) + projectedHalf(bounds, localAxis) + .002
+        const overlap = projectedHalf(shaft.bounds, axis) + projectedHalf(bounds, localAxis) - axialDistance;
+        return overlap >= (sameCarrier ? -.002 : .001)
           ? [{shaft, relative}] : [];
       });
       if (matches.length !== 1) continue;
