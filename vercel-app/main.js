@@ -237,7 +237,20 @@ function buildJointMarkers() {
     if (![2, 3].includes(model.jnt_type[index])) continue;
     const name = physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, index);
     if (!name) continue;
-    const element = document.createElement("span");
+    const isHinge = model.jnt_type[index] === 3;
+    const element = document.createElement(isHinge ? "button" : "span");
+    if (isHinge) {
+      element.type = "button";
+      element.onclick = () => {
+        const body = physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, model.jnt_bodyid[index]);
+        if (beltDriver !== null) {
+          pickBeltEndpoint(body, name);
+          return;
+        }
+        selectPart(body, null, name);
+        byId("add-joint-transmission").scrollIntoView({block:"nearest"});
+      };
+    }
     const roller = /^roller_([1-5])$/i.exec(name);
     element.textContent = roller ? "R" + roller[1] : name.replace(/^dof_/, "").replaceAll("_", " ");
     if (model.jnt_type[index] === 3) element.textContent += " · Hinge · " + jointAxisLabel(index);
@@ -875,7 +888,7 @@ byId("delete-part-form").onsubmit = async event => {
   }
 };
 
-function selectPart(name, shape = null) {
+function selectPart(name, shape = null, joint = null) {
   clickedShape = shape;
   needsRender = true;
   const id = partId(name);
@@ -911,7 +924,14 @@ function selectPart(name, shape = null) {
   byId("deformation-form").hidden = !hasCylinder;
   byId("deformation-modulus").value = pendingDeformations.get(name) ?? (id === foamBody ? 42 : 160);
   byId("make-deformable").disabled = pendingDeformations.has(name);
-  const hinge = drivingHinge(name);
+  const hinge = joint || drivingHinge(name);
+  byId("add-joint-transmission").disabled = !hinge || byId("apply").disabled;
+  byId("add-joint-transmission").onclick = () => {
+    ratioForm.elements.driver.value = hinge;
+    ratioForm.elements.driven.selectedIndex = -1;
+    ratioForm.elements.driven.focus();
+    message(hinge + " set as driver. Choose the driven joint and enter a ratio.");
+  };
   byId("part-drive-actions").hidden = !ratioForm.elements.driver.options.length;
   byId("attach-hardware").hidden = !editableParts.has(name) || model.body_jntnum[id] !== 0;
   byId("part-drive-joint").textContent = hinge ? "Drive joint · " + hinge : "Choose an output hinge when adding a motor.";
@@ -1745,8 +1765,7 @@ byId("pick-belt").onclick = () => {
   status.textContent = "Click the driving pulley or shaft.";
 };
 
-function pickBeltEndpoint(name) {
-  const joint = drivingHinge(name);
+function pickBeltEndpoint(name, joint = drivingHinge(name)) {
   const status = byId("belt-pick-status");
   if (!joint || beltDriver === joint) {
     status.textContent = "Choose a part on a different rotating shaft.";

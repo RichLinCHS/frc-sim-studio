@@ -40,7 +40,7 @@ dialog::backdrop{background:#080c15bf}.section-head{display:flex;justify-content
 .import-actions{display:flex;gap:8px;flex-wrap:wrap}
 #canvas{position:relative}
 #joint-markers{position:absolute;inset:0;z-index:1;pointer-events:none}
-#joint-markers span{position:absolute;transform:translate(-50%,-110%);padding:2px 6px;background:#122e37ed;border:1px solid #6ad7c3;border-radius:99px;color:#ccfff4;font-size:11px;font-weight:650;max-width:145px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+#joint-markers :is(span,button){position:absolute;transform:translate(-50%,-110%);padding:2px 6px;background:#122e37ed;border:1px solid #6ad7c3;border-radius:99px;color:#ccfff4;font-size:11px;font-weight:650;max-width:145px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 .joint-toggle{display:flex;align-items:center;gap:4px;color:var(--ink);font-size:13px}
 #drag-foam[aria-pressed=true]{border-color:var(--mint);color:var(--mint)}
 #canvas.dragging-foam canvas{cursor:grab}
@@ -61,6 +61,7 @@ dialog::backdrop{background:#080c15bf}.section-head{display:flex;justify-content
 #pending-collisions button{padding:.25rem .45rem;margin-left:.45rem}
 #collision-add{margin-top:.65rem;margin-right:.4rem}
 #collision-axis-field[hidden]{display:none}
+#joint-markers button{pointer-events:auto;cursor:pointer;margin:0;min-height:0}
 #part-drive-actions{margin:.65rem 0}
 #part-drive-actions p{margin:.35rem 0;overflow-wrap:anywhere}
 #part-drive-actions button{margin:.15rem 0}
