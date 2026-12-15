@@ -67,7 +67,7 @@ export function makeDeformable(engine, model, files, entry, body, foam, modulus)
     if (match) { authored = match; bodyPath = path; break; }
   }
   if (!authored) throw Error("Could not match this part to a body in the model files.");
-  const authoredGeoms = [...authored.children].filter(node => node.tagName === "geom");
+  const authoredGeoms = [...authored.querySelectorAll("geom")].filter(node => node.closest("body") === authored);
   const all = partContacts(model, body).all;
   const visuals = authoredGeoms.filter(node => node.getAttribute("type") === "mesh" &&
     (authoredGeoms.length === 2 || /wheel|tire|tread|foam/i.test(

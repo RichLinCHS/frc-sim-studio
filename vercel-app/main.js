@@ -12,6 +12,7 @@ import {deformableCylinders, makeDeformable} from "./deformable-parts.js";
 import {attachHardware} from "./attach-hardware.js";
 import {missingSolidShapes} from "./solid-shapes.js";
 import {designateGamePiece, importedPieceName} from "./game-piece.js";
+import {deletePart, reframeShaft} from "./part-edit.js";
 import "./style.css";
 
 const byId = id => document.getElementById(id);
@@ -616,25 +617,65 @@ byId("set-shaft-hinges").onclick = async () => {
       const bounds = localPartBounds(id);
       if (bounds.isEmpty()) { skipped++; continue; }
       const spans = bounds.getSize(new THREE.Vector3());
-      if (Math.max(spans.x, spans.z) > 1.5 * spans.y) { skipped++; continue; }
-      const pivot = current === "hinge" ? model.jnt_pos.slice(joint * 3, joint * 3 + 3) :
-        bounds.getCenter(new THREE.Vector3()).toArray();
+      const oldAxis = current === "hinge" ?
+        new THREE.Vector3().fromArray(model.jnt_axis, joint * 3) : new THREE.Vector3(0, 1, 0);
+      const axis = current === "hinge" ? oldAxis :
+        new THREE.Vector3().setComponent(spans.x > spans.y && spans.x > spans.z ? 0 : spans.z > spans.y ? 2 : 1, 1);
+      const rotate = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis.normalize());
+      const inverse = rotate.clone().invert();
+      const vector = current === "hinge" ? new THREE.Vector3().fromArray(model.jnt_pos, joint * 3) :
+        bounds.getCenter(new THREE.Vector3());
+      const pivot = vector.applyQuaternion(inverse).toArray();
+      if (Math.abs(rotate.w) < .999999) {
+        const quaternion = (array, offset) => new THREE.Quaternion(array[offset+1], array[offset+2], array[offset+3], array[offset]);
+        const tuple = q => [q.w, q.x, q.y, q.z];
+        next = reframeShaft(next, entry, name, {
+          bodyQuaternion: tuple(quaternion(model.body_quat, id * 4).multiply(rotate)),
+          inverseQuaternion: tuple(inverse),
+          inertiaPosition: new THREE.Vector3().fromArray(model.body_ipos, id * 3).applyQuaternion(inverse).toArray(),
+          inertiaDiagonal: Array.from(model.body_inertia.slice(id * 3, id * 3 + 3)),
+          inertiaQuaternion: tuple(inverse.clone().multiply(quaternion(model.body_iquat, id * 4)))
+        });
+      }
       const mass = Number(editableParts.get(name).body.querySelector(':scope > geom[type="box"][mass]')?.getAttribute("mass"));
       next = setJoint(next, entry, name, current, "hinge", "0 1 0", Array.from(pivot).join(" "), mass);
       changed++;
     }
     if (!changed) {
-      message(skipped ? "The detected shafts do not run along Local Y. Inspect their local axes in Set motion." : "No roller shaft axes need changing.");
+      message(skipped ? "No editable shaft geometry was found to fit a hinge." : "No roller shaft axes need changing.");
       return;
     }
     if (await rebuildProject(next, "Setting roller shaft hinges")) {
       byId("show-joints").checked = true;
       byId("show-joints").dispatchEvent(new Event("change"));
       message("Set " + changed + " roller shaft joints to Local Y. " +
-        (skipped ? skipped + " shafts were skipped because their geometry does not run along Local Y. " : "") +
+        (skipped ? skipped + " shafts had no visible geometry to fit. " : "") +
         "Save the MuJoCo ZIP to keep them.");
     }
   } catch (error) { message(error.message || String(error), true); }
+};
+
+const deletePartDialog = byId("delete-part-dialog");
+let partToDelete = null;
+byId("delete-part").onclick = () => {
+  if (!selectedPart) return;
+  partToDelete = selectedPart;
+  byId("delete-part-description").textContent = "Remove " + selectedPart.replaceAll("_"," ") + " from this project.";
+  byId("delete-part-error").textContent = "";
+  deletePartDialog.showModal();
+};
+byId("cancel-delete-part").onclick = () => deletePartDialog.close();
+byId("delete-part-form").onsubmit = async event => {
+  event.preventDefault();
+  try {
+    const next = deletePart(files, entry, partToDelete);
+    deletePartDialog.close();
+    if (await rebuildProject(next, "Deleting selected part")) message("Part deleted. Save the MuJoCo ZIP to keep this edit.");
+    else deletePartDialog.showModal();
+  } catch (error) {
+    if (!deletePartDialog.open) deletePartDialog.showModal();
+    byId("delete-part-error").textContent = error.message || String(error);
+  }
 };
 
 function selectPart(name) {
@@ -654,6 +695,7 @@ function selectPart(name) {
   byId("part-actions").hidden = !editable;
   byId("collision-add").hidden = !editableParts.has(name);
   byId("mark-solid").hidden = !editableParts.has(name);
+  byId("delete-part").hidden = !editableParts.has(name);
   byId("use-as-piece").hidden = !editableParts.has(name) || id === foamBody || !["fixed", "free"].includes(partKind(id));
   byId("mark-solid").disabled = pendingCollisions.some(shape => shape.body === name && shape.markedSolid) ||
     partContacts(model, id).colliders.some(i =>
