@@ -61,5 +61,5 @@ joints. A belt mesh still needs shaft relationships to transmit motion.
 Use **Move game piece** and drag the orange foam roller across the floor.
 Press **Run** to resume physics from that position. If the scene has no game
 piece, **Add foam roller** inserts the 6 by 18 inch proxy at an estimated
-0.22 kg. The importer shows elapsed time and a rough ETA, which adapts to
+0.27 kg. The importer shows elapsed time and a rough ETA, which adapts to
 successful imports of similar files on this device.

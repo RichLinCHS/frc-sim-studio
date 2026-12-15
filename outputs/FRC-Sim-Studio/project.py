@@ -197,7 +197,7 @@ def set_body_joint(scene, name, kind, axis, anchor, motor_limit):
         joint_name = "studio_" + name
         ET.SubElement(body, "joint", name=joint_name, type=kind,
                       pos=" ".join(map(str, anchor)), axis=" ".join(map(str, axis)),
-                      damping=".02")
+                      damping=".0001", frictionloss=".02")
         if motor_limit:
             actuators = root.find("actuator")
             if actuators is None:

@@ -92,7 +92,7 @@ gears("front_bottom_gear_pair", "front_gear_intermediate", "roller_4", -1)
 gears("front_bottom_belt", "roller_5", "front_gear_intermediate", 1)
 
 # Display the CAD pivot pinions and sprocket shafts at their correct speeds.
-# Keep the previously confirmed two 5:1 planetary stages as the pivot torque model.
+# The pivot actuators use the full CAD reduction: one 5:1 planetary per motor, 24:46 gears, 16:34 chain.
 for side, x, motor_gear, output_gear, chain_sprocket, hex_shaft in [
     ("left", -.045, 379, 262, 270, 235),
     ("right", -.776, 380, 227, 229, 234),

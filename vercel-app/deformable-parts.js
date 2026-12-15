@@ -82,7 +82,7 @@ export function makeDeformable(engine, model, files, entry, body, foam) {
     if (Math.min(radius, half) < .001) throw Error("Deformable cylinders need a radius and half-length of at least 1 mm.");
     const core = foam ? .20 : .58;
     const mesh = cylinderMesh(radius, half, foam ? 16 : 12, foam ? 7 : 1, core);
-    const mass = Number(collider.getAttribute("mass")) || (foam ? .22 : .055);
+    const mass = Number(collider.getAttribute("mass")) || (foam ? .27 : .055);
     const flex = addElement(authored, "flexcomp", {
       name: "frc_flex_" + name + "_" + id, type: "direct", dim: 3, radius: ".0004", mass: mass * .8,
       rgba: foam ? ".95 .45 .07 1" : ".13 .25 .66 1",
