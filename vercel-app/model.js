@@ -90,12 +90,7 @@ export function addKraken(files, entry, shaft, name, reduction, currentLimit) {
     throw Error("That motor name already exists.");
   }
   const motor = actuators.appendChild(xml.createElement("general"));
-  const resistance = 12 / 366, kt = 7.09 / 366;
-  const gain = kt / resistance, ke = (12 - 2 * resistance) / (6000 * 2 * Math.PI / 60);
-  const cap = currentLimit * kt;
-  const attributes = {name, joint: shaft, gear: reduction, gaintype: "fixed", gainprm: gain,
-    biastype: "affine", biasprm: "0 0 " + (-gain * ke), ctrllimited: "true", ctrlrange: "-12 12",
-    forcelimited: "true", forcerange: -cap + " " + cap};
+  const attributes = krakenAttributes(shaft, name, reduction, currentLimit);
   for (const [key, value] of Object.entries(attributes)) motor.setAttribute(key, value);
   return {...files, [entry]: strToU8(new XMLSerializer().serializeToString(xml))};
 }
@@ -116,4 +111,13 @@ export function modelDocuments(files, entry) {
   }
   visit(entry);
   return documents;
+}
+
+export function krakenAttributes(shaft, name, reduction, currentLimit) {
+  const resistance = 12 / 366, kt = 7.09 / 366;
+  const gain = kt / resistance, ke = (12 - 2 * resistance) / (6000 * 2 * Math.PI / 60);
+  const cap = currentLimit * kt;
+  return {name, joint: shaft, gear: reduction, gaintype: "fixed", gainprm: gain,
+    biastype: "affine", biasprm: "0 0 " + (-gain * ke), ctrllimited: "true", ctrlrange: "-12 12",
+    forcelimited: "true", forcerange: -cap + " " + cap};
 }

@@ -6,15 +6,21 @@
 <aside class="panel">
 <section id="physics-setup" aria-label="Physics setup"><h2>Physics setup</h2>
 <p id="setup-summary"></p>
+<details id="detected-drive" hidden><summary id="detected-drive-summary"></summary>
+<ul id="detected-motors"></ul>
+<label for="detected-stages">Detected transmission parts</label>
+<select id="detected-stages"></select>
+<p id="detected-loop-warning" hidden></p>
+</details>
 <ul id="setup-next" aria-label="Setup remaining" hidden></ul>
 <ul id="pending-collisions" hidden></ul>
-<button id="add-floor" type="button">Add floor</button> <button id="intake-motors" type="button">Set up intake motors</button> <button id="apply-collisions" type="button" hidden>Build queued changes</button>
+<button id="add-floor" type="button">Add floor</button> <button id="floor-contact" type="button" hidden>Add floor contact to moving parts</button> <button id="apply-collisions" type="button" hidden>Build queued changes</button>
 </section><div id="cad-actions" hidden><button id="edit-part">Choose part by name</button></div><section id="part-selection" hidden aria-label="Selected part"><h2 id="part-name"></h2><p id="part-motion" role="status"></p><div id="part-actions" hidden><button id="keep-part-fixed" type="button">Keep fixed</button><button id="set-part-motion" class="primary" type="button">Set motion</button></div><form id="compliance-form" hidden><label for="contact-profile">Contact compliance</label><select id="contact-profile" required><option value="">Choose softness</option><option value="firm">Firm</option><option value="wheel">Compliant wheel</option><option value="foam">Soft foam</option></select><button type="submit">Apply softness</button><small id="compliance-status" role="status"></small></form><div id="part-drive-actions" hidden>
 <p id="part-drive-joint"></p>
 <button id="drive-selected" type="button">Add Kraken here</button>
 <button id="selected-driver" type="button">Set as driver</button>
 <button id="selected-driven" type="button">Set as driven</button>
-</div><button id="collision-add" type="button">Add collision shape</button><button id="make-deformable" type="button" hidden>Make deformable</button> <button id="attach-hardware" type="button">Attach hardware</button> <button id="plate-load" type="button">Plate material &amp; load</button></section><div class="section-head"><h2>Motor controls</h2><button id="add-motor">Add Kraken</button></div><div id="controls"></div><h2>Transmission</h2><label for="transmission-part">Find a motor, gear, pulley, sprocket, or shaft</label><select id="transmission-part" aria-label="Drivetrain part"></select><div id="stages"></div>
+</div><button id="collision-add" type="button">Add collision shape</button><form id="deformation-form" hidden><label>Elastic modulus (kPa)<input id="deformation-modulus" type="number" min="1" max="5000" step="any" required></label><button id="make-deformable" type="submit">Make deformable</button></form> <button id="attach-hardware" type="button">Attach hardware</button> <button id="plate-load" type="button">Plate material &amp; load</button></section><div class="section-head"><h2>Motor controls</h2><button id="add-motor">Add Kraken</button></div><div id="controls"></div><h2>Transmission</h2><label for="transmission-part">Find a motor, gear, pulley, sprocket, or shaft</label><select id="transmission-part" aria-label="Drivetrain part"></select><div id="stages"></div>
 <form id="ratio-form"><div class="pair"><label>Driver<select name="driver"></select></label><span>:</span><label>Driven<select name="driven"></select></label></div>
 <label>Driver : driven ratio<input name="ratio" placeholder="16:32" value="1:1" required></label>
 <label class="inline"><input type="checkbox" name="reverse" checked> Reverse direction</label><button id="apply" class="primary">Apply ratio</button></form>
@@ -56,7 +62,7 @@
       <p id="import-status" role="status" aria-live="polite"></p><p id="import-time" hidden></p>
     </section>
   </div>
-</main><dialog id="motor"><form id="motor-form"><h2>Add Kraken X60</h2><label>Output shaft<select name="shaft" required></select></label><label>Motor name<input name="name" value="Kraken_new" required></label><label>Motor turns per shaft turn<input name="reduction" type="number" min=".001" step="any" value="3" required></label><label>Motor current limit (A)<input name="limit" type="number" min=".1" max="366" step="any" value="40" required></label><p id="motor-error" role="alert"></p><div><button type="button" id="cancel-motor">Cancel</button> <button class="primary">Add motor</button></div></form></dialog><dialog id="cad-part"><form id="cad-form">
+</main><dialog id="motor"><form id="motor-form"><h2>Add Kraken X60</h2><label>Motor<select name="source" required></select></label><label>Powered joint<select name="shaft" required></select></label><label>Motor name<input name="name" value="Kraken_new" required></label><label>Motor turns per shaft turn<input name="reduction" type="number" min=".001" step="any" required></label><label>Motor current limit (A, optional)<input name="limit" type="number" min=".1" max="366" step="any" placeholder="40"></label><p id="motor-error" role="alert"></p><div><button type="button" id="cancel-motor">Cancel</button> <button class="primary">Add motor</button></div></form></dialog><dialog id="cad-part"><form id="cad-form">
 <h2>Set part motion</h2>
 <label>Part<select name="part" required></select></label>
 <label>Motion<select name="kind"><option value="hinge">Hinge</option><option value="slide">Slide</option><option value="free">Free fall</option><option value="fixed">Fixed</option></select></label>
@@ -76,17 +82,6 @@
 <div><button id="collision-close" type="button">Cancel</button> <button class="primary">Queue shape</button></div>
 </form></dialog>
 <dialog id="collision-build"><h2 id="rebuild-heading">Updating simulation</h2><p id="collision-progress" role="status"></p><button id="cancel-collision-build" type="button">Cancel build</button></dialog>
-<dialog id="intake-motor-dialog"><form id="intake-motor-form">
-<h2>Set up intake motors</h2>
-<label>Pivot hinge<select name="pivot" required></select></label>
-<label>Pivot reduction per motor<input name="pivotRatio" type="number" min=".001" step="any" required value="25"></label>
-<label>Roller drive hinge<select name="roller" required></select></label>
-<label>Roller motor reduction<input name="rollerRatio" type="number" min=".001" step="any" required value="1"></label>
-<label>Current limit per motor (A)<input name="amps" type="number" min=".1" max="366" step="any" required value="40"></label>
-<p>Two Krakens share the pivot hinge. Choose the roller motor input hinge and set any downstream ratios in Transmission.</p>
-<p id="intake-motor-error" role="alert"></p>
-<div><button id="cancel-intake-motors" type="button">Cancel</button> <button class="primary">Add three motors</button></div>
-</form></dialog>
 <dialog id="hardware-dialog"><form id="hardware-form">
 <h2>Attach hardware</h2><p id="hardware-part"></p>
 <label>Parent part<select name="parent" required></select></label>

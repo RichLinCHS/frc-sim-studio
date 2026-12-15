@@ -3,7 +3,7 @@ import {importProject} from "./cad.js";
 import {mergeObjSections} from "./obj-sections.js";
 import {compileUrdf} from "./urdf-shell.js";
 
-export async function compileImport(engine, {files, entry, units, urdf}, progress) {
+export async function compileImport(engine, {files, entry, units, urdf, drives}, progress) {
   let model;
   try {
     let imported;
@@ -11,7 +11,7 @@ export async function compileImport(engine, {files, entry, units, urdf}, progres
     if (urdf) {
       progress("Joining OBJ mesh sections…");
       merged = mergeObjSections(files);
-      ({model, imported} = compileUrdf(engine, files, entry, progress));
+      ({model, imported} = compileUrdf(engine, files, entry, progress, drives));
     } else {
       progress("Reading model and converting geometry…");
       imported = await importProject(engine, files, units, undefined, entry);

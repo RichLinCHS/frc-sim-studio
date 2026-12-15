@@ -55,7 +55,8 @@ function addElement(parent, tag, attributes) {
   return node;
 }
 
-export function makeDeformable(engine, model, files, entry, body, foam) {
+export function makeDeformable(engine, model, files, entry, body, foam, modulus) {
+  if (!Number.isFinite(modulus) || modulus <= 0) throw Error("Enter a positive elastic modulus.");
   const cylinders = deformableCylinders(model, body);
   if (!cylinders.length) throw Error("Add a cylindrical collision shape before making this part deformable.");
   const docs = modelDocuments(files, entry);
@@ -90,7 +91,7 @@ export function makeDeformable(engine, model, files, entry, body, foam) {
       quat: model.geom_quat.slice(id * 4, id * 4 + 4).join(" "),
       point: mesh.point, element: mesh.element
     });
-    addElement(flex, "elasticity", {young: foam ? 42000 : 160000, poisson: ".25", damping: ".002"});
+    addElement(flex, "elasticity", {young: modulus, poisson: ".25", damping: ".002"});
     addElement(flex, "contact", {contype: model.geom_contype[id], conaffinity: model.geom_conaffinity[id],
       selfcollide: "none", condim: "3", friction: "1.1 .01 .001", solref: ".004 1", solimp: ".99 .999 .001 .5 2"});
     addElement(flex, "pin", {id: mesh.pins});
@@ -101,7 +102,7 @@ export function makeDeformable(engine, model, files, entry, body, foam) {
     }
     collider.setAttribute("contype", "0");
     collider.setAttribute("conaffinity", "0");
-    collider.setAttribute("group", "3");
+    collider.setAttribute("group", "4");
     collider.setAttribute("rgba", "0 0 0 0");
     collider.setAttribute("size", radius * core + " " + half);
     if (collider.hasAttribute("mass")) collider.setAttribute("mass", mass * .2);
@@ -114,7 +115,11 @@ export function makeDeformable(engine, model, files, entry, body, foam) {
       }
     }
   }
-  for (const geom of visuals) geom.setAttribute("group", "3");
+  for (const geom of visuals) {
+    geom.setAttribute("group", "4");
+    geom.setAttribute("rgba", "0 0 0 0");
+    geom.removeAttribute("material");
+  }
   const main = docs.get(entry);
   const root = main.documentElement;
   const option = root.querySelector(":scope > option") || addElement(root, "option", {});
