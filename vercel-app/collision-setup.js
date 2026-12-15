@@ -16,7 +16,7 @@ export function addCollisionShapes(files, entry, shapes) {
     if (!body) throw Error("Could not find the selected body in the model files.");
     const geom = body.node.ownerDocument.createElement("geom");
     let name;
-    do { name = "frc_collider_" + suffix++; } while (usedNames.has(name));
+    do { name = (shape.markedSolid ? "frc_solid_" : "frc_collider_") + suffix++; } while (usedNames.has(name));
     const attrs = {
       name, type: shape.type, pos: shape.center.map(value => value / 1000).join(" "),
       contype: shape.floorBit ?? "8", conaffinity: shape.floorBit ? "0" : "1", rgba: "0 0 0 0", group: "3", density: "0"

@@ -589,6 +589,10 @@ function selectPart(name) {
   byId("part-motion").textContent = partDescription(name);
   byId("part-actions").hidden = !editable;
   byId("collision-add").hidden = !editableParts.has(name);
+  byId("mark-solid").hidden = !editableParts.has(name);
+  byId("mark-solid").disabled = pendingCollisions.some(shape => shape.body === name && shape.markedSolid) ||
+    partContacts(model, id).colliders.some(i =>
+      physics.mj_id2name(model, physics.mjtObj.mjOBJ_GEOM.value, i)?.startsWith("frc_solid_"));
   const hasCylinder = deformableCylinders(model, id).length > 0;
   byId("deformation-form").hidden = !hasCylinder;
   byId("deformation-modulus").value = pendingDeformations.get(name) ?? (id === foamBody ? 42 : 160);
@@ -656,6 +660,7 @@ function renderPhysicsSetup() {
     remove.onclick = () => {
       pendingCollisions.splice(index, 1);
       renderPhysicsSetup();
+      if (selectedPart) selectPart(selectedPart);
     };
     item.append(shape.body + " · " + shape.type, remove);
     return item;
@@ -724,6 +729,23 @@ function updateCollisionShape() {
   collisionForm.elements.dimensions.value = "";
   fitCollisionShape();
 }
+
+byId("mark-solid").onclick = () => {
+  const name = selectedPart;
+  if (!name || pendingCollisions.some(shape => shape.body === name && shape.markedSolid)) return;
+  const id = partId(name);
+  const bounds = localPartBounds(id);
+  if (bounds.isEmpty()) {
+    message("No visible geometry to fit. Use Add collision shape to enter dimensions.", true);
+    return;
+  }
+  pendingCollisions.push({body:name, type:"box", markedSolid:true,
+    center:bounds.getCenter(new THREE.Vector3()).multiplyScalar(1000).toArray(),
+    dimensions:bounds.getSize(new THREE.Vector3()).multiplyScalar(1000).toArray().map(size => Math.max(1,size))});
+  byId("mark-solid").disabled = true;
+  renderPhysicsSetup();
+  message("Queued a solid collision box. Select Build queued changes to apply it.");
+};
 
 byId("collision-add").onclick = () => {
   if (!selectedPart) return;
