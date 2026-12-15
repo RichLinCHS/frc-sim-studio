@@ -7,7 +7,7 @@ import {prepareUrdf, jointEditParts, setJoint} from "./cad.js";
 import {mountImportPage} from "./import-page.js";
 import starter from "./starter.xml?raw";
 import {plateEstimate, readPlateSettings, samplePlateContact, savePlateSettings} from "./plate-load.js";
-import {addCollisionShapes} from "./collision-setup.js";
+import {addCollisionShapes, enableFloorContact} from "./collision-setup.js";
 import {deformableCylinders, makeDeformable} from "./deformable-parts.js";
 import {attachHardware} from "./attach-hardware.js";
 import "./style.css";
@@ -21,7 +21,7 @@ let physics, model, data, files, entry, timestep, running = false;
 let jointMarkers = [];
 let editableParts = new Map();
 const pendingCollisions = [];
-const pendingDeformations = new Set();
+const pendingDeformations = new Map();
 let flexDrawn = [];
 let drawn = [], drawGroup = new THREE.Group(), motors = [];
 const world = new THREE.Scene();
@@ -93,7 +93,7 @@ function makeObjects() {
     const rgba = materialIndex < 0 ? model.geom_rgba.slice(i * 4, i * 4 + 4)
       : model.mat_rgba.slice(materialIndex * 4, materialIndex * 4 + 4);
     const hidden = rgba[3] <= .03 || model.geom_group[i] === 3;
-    if (hidden && !solidView) continue;
+    if ((rgba[3] <= .03 && model.geom_group[i] === 4) || (hidden && !solidView)) continue;
     let geometry = null;
     if (type === 7) {
       if (!geometries.has(index)) geometries.set(index, meshGeometry(model, index));
@@ -513,6 +513,9 @@ function buildTransmissionPicker() {
   }
   const motorsFound = [...parts].filter(([name, label]) =>
     /kraken.*(?:x60|motor)|brushless.motor/i.test(name + " " + label) && !/coupler|mount|bracket/i.test(name));
+  byId("motor-form").elements.source.replaceChildren(new Option("Choose a motor", ""),
+    ...motorsFound.map(([name, label]) => new Option(label.replaceAll("_", " "), name)),
+    new Option("Add a Kraken X60 without a CAD motor", "__new_kraken__"));
   const stageParts = [...parts].filter(([name, label]) => /gear|pulley|sprocket/i.test(name + " " + label));
   const stagePicker = byId("detected-stages");
   stagePicker.replaceChildren(new Option("Choose a transmission part", ""),
@@ -573,7 +576,8 @@ function selectPart(name) {
   byId("part-actions").hidden = !editable;
   byId("collision-add").hidden = !editableParts.has(name);
   const hasCylinder = deformableCylinders(model, id).length > 0;
-  byId("make-deformable").hidden = !hasCylinder;
+  byId("deformation-form").hidden = !hasCylinder;
+  byId("deformation-modulus").value = pendingDeformations.get(name) ?? (id === foamBody ? 42 : 160);
   byId("make-deformable").disabled = pendingDeformations.has(name);
   const hinge = drivingHinge(name);
   byId("part-drive-actions").hidden = !ratioForm.elements.driver.options.length;
@@ -621,6 +625,7 @@ function renderPhysicsSetup() {
   if (!motorCount) next.push("Select a drive joint and assign its motor.");
   if (foamBody < 0) next.push("Add a foam roller if you want to test pickup.");
   byId("add-floor").hidden = groundedPlane() >= 0;
+  byId("floor-contact").hidden = groundedPlane() < 0;
   const nextList = byId("setup-next");
   nextList.replaceChildren(...next.map(text => {
     const row = document.createElement("li");
@@ -641,7 +646,7 @@ function renderPhysicsSetup() {
     item.append(shape.body + " · " + shape.type, remove);
     return item;
   }));
-  for (const part of pendingDeformations) {
+  for (const [part, modulus] of pendingDeformations) {
     const item = document.createElement("li");
     const remove = document.createElement("button");
     remove.type = "button";
@@ -651,7 +656,7 @@ function renderPhysicsSetup() {
       if (selectedPart === part) byId("make-deformable").disabled = false;
       renderPhysicsSetup();
     };
-    item.append(part + " · deformable", remove);
+    item.append(part + " · " + modulus + " kPa", remove);
     list.append(item);
   }
   list.hidden = byId("apply-collisions").hidden = !pendingCollisions.length && !pendingDeformations.size;
@@ -660,8 +665,7 @@ function renderPhysicsSetup() {
 const collisionForm = byId("collision-form");
 const collisionError = byId("collision-error");
 
-function fitCollisionShape() {
-  const id = partId(selectedPart);
+function localPartBounds(id, items = drawn) {
   const bodyMatrix = new THREE.Matrix4();
   const inverse = new THREE.Matrix4();
   const offset = id * 9, pos = id * 3;
@@ -672,7 +676,7 @@ function fitCollisionShape() {
     r[offset+6], r[offset+7], r[offset+8], p[pos+2],
     0, 0, 0, 1)).invert();
   const bounds = new THREE.Box3();
-  for (const {i, object, body, type} of drawn) {
+  for (const {i, object, body, type} of items) {
     if (body !== id || type === 0 || model.geom_group[i] === 3) continue;
     object.updateMatrix();
     const transform = new THREE.Matrix4().multiplyMatrices(inverse, object.matrix);
@@ -680,6 +684,11 @@ function fitCollisionShape() {
     const point = new THREE.Vector3();
     for (let n = 0; n < positions.count; n++) bounds.expandByPoint(point.fromBufferAttribute(positions, n).applyMatrix4(transform));
   }
+  return bounds;
+}
+
+function fitCollisionShape() {
+  const bounds = localPartBounds(partId(selectedPart));
   if (bounds.isEmpty()) {
     collisionError.textContent = "Enter the dimensions for this body. No visible geometry is available to fit.";
     return;
@@ -758,9 +767,10 @@ async function rebuildProject(next, heading) {
   }
 }
 
-byId("make-deformable").onclick = () => {
+byId("deformation-form").onsubmit = event => {
+  event.preventDefault();
   if (!selectedPart || !deformableCylinders(model, partId(selectedPart)).length) return;
-  pendingDeformations.add(selectedPart);
+  pendingDeformations.set(selectedPart, byId("deformation-modulus").valueAsNumber);
   byId("make-deformable").disabled = true;
   renderPhysicsSetup();
   message("Queued deformation with estimated stiffness. Build the queued changes to use it.");
@@ -771,9 +781,9 @@ byId("apply-collisions").onclick = async () => {
   try {
     let next = addCollisionShapes(files, entry, pendingCollisions);
     const flexCount = pendingDeformations.size;
-    for (const name of pendingDeformations) {
+    for (const [name, modulus] of pendingDeformations) {
       const body = partId(name);
-      next = makeDeformable(physics, model, next, entry, body, body === foamBody);
+      next = makeDeformable(physics, model, next, entry, body, body === foamBody, modulus * 1000);
     }
     if (!await rebuildProject(next, "Building contact shapes and deformation")) return;
     pendingCollisions.length = 0;
@@ -947,6 +957,56 @@ function appendFloor(xml, worldbody, height) {
     floor.setAttribute(key, value);
   }
 }
+
+byId("floor-contact").onclick = async () => {
+  const floor = groundedPlane();
+  if (floor < 0) return;
+  try {
+    let used = 0;
+    for (let i = 0; i < model.ngeom; i++) used |= model.geom_contype[i] | model.geom_conaffinity[i];
+    for (let i = 0; i < model.nflex; i++) used |= model.flex_contype[i] | model.flex_conaffinity[i];
+    let bit = 16;
+    while (bit <= 0x40000000 && (used & bit)) bit *= 2;
+    if (bit > 0x40000000) throw Error("No unused collision group is available.");
+    const bodiesWithFloorContact = new Set();
+    for (let i = 0; i < model.ngeom; i++) {
+      if ((model.geom_contype[i] & model.geom_conaffinity[floor]) ||
+          (model.geom_conaffinity[i] & model.geom_contype[floor])) bodiesWithFloorContact.add(model.geom_bodyid[i]);
+    }
+    for (let i = 0; i < model.npair; i++) {
+      const a = model.pair_geom1[i], b = model.pair_geom2[i];
+      if (a === floor) bodiesWithFloorContact.add(model.geom_bodyid[b]);
+      if (b === floor) bodiesWithFloorContact.add(model.geom_bodyid[a]);
+    }
+    const groups = new Map();
+    for (const item of drawn) {
+      if (item.body < 1 || item.type === 0 || model.geom_group[item.i] === 3 ||
+          model.geom_rgba[item.i * 4 + 3] <= .03) continue;
+      if (!groups.has(item.body)) groups.set(item.body, []);
+      groups.get(item.body).push(item);
+    }
+    const shapes = [];
+    for (const [id, items] of groups) {
+      if (bodiesWithFloorContact.has(id)) continue;
+      let moving = id;
+      while (moving && !model.body_jntnum[moving]) moving = model.body_parentid[moving];
+      if (!moving) continue;
+      const body = physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, id);
+      if (!editableParts.has(body)) continue;
+      const bounds = localPartBounds(id, items);
+      if (bounds.isEmpty()) continue;
+      shapes.push({body, type:"box", floorBit:bit,
+        center:bounds.getCenter(new THREE.Vector3()).multiplyScalar(1000).toArray(),
+        dimensions:bounds.getSize(new THREE.Vector3()).multiplyScalar(1000).toArray().map(size => Math.max(.5,size))});
+    }
+    if (!shapes.length) { message("No moving visible bodies need floor contact."); return; }
+    const floorName = physics.mj_id2name(model, physics.mjtObj.mjOBJ_GEOM.value, floor);
+    const next = enableFloorContact(files, entry, floorName, model.geom_conaffinity[floor], bit);
+    if (await rebuildProject(addCollisionShapes(next, entry, shapes), "Adding floor contact")) {
+      message("Added floor contact to " + shapes.length + " moving bodies. Save the MuJoCo ZIP to keep it.");
+    }
+  } catch (error) { message(error.message || String(error), true); }
+};
 
 byId("add-floor").onclick = async () => {
   if (groundedPlane() >= 0) return;
@@ -1129,12 +1189,20 @@ byId("cad-form").onsubmit = async event => {
     byId("cad-error").textContent = String(error);
   }
 };
+byId("motor-form").elements.source.onchange = event => {
+  const fields = event.target.form.elements;
+  fields.name.value = event.target.value === "__new_kraken__" ? "Kraken_new"
+    : event.target.value ? selectedMotorName(event.target.value) : "";
+};
+
 function openMotorForm(shaft, source) {
   byId("motor-error").textContent = "";
   const controls = byId("motor-form").elements;
   controls.shaft.value = "";
   controls.reduction.value = "";
   controls.limit.value = "";
+  controls.source.value = [...controls.source.options].some(option => option.value === source)
+    ? source : controls.source.options.length === 2 ? "__new_kraken__" : "";
   if (source) {
     if (shaft) controls.shaft.value = shaft;
     controls.name.value = selectedMotorName(source);
@@ -1158,7 +1226,7 @@ byId("motor-form").onsubmit = async event => {
   event.preventDefault();
   try {
     const e = event.currentTarget.elements;
-    const next = addKraken(files, entry, e.shaft.value, e.name.value, Number(e.reduction.value), Number(e.limit.value));
+    const next = addKraken(files, entry, e.shaft.value, e.name.value, Number(e.reduction.value), e.limit.value ? Number(e.limit.value) : 40);
     byId("motor").close();
     if (await rebuildProject(next, "Adding a Kraken motor")) message("Motor added. Set its voltage and press Run.");
     else byId("motor").showModal();

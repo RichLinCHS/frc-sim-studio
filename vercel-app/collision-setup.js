@@ -19,7 +19,7 @@ export function addCollisionShapes(files, entry, shapes) {
     do { name = "frc_collider_" + suffix++; } while (usedNames.has(name));
     const attrs = {
       name, type: shape.type, pos: shape.center.map(value => value / 1000).join(" "),
-      contype: "8", conaffinity: "1", rgba: "0 0 0 0", group: "3", density: "0"
+      contype: shape.floorBit ?? "8", conaffinity: shape.floorBit ? "0" : "1", rgba: "0 0 0 0", group: "3", density: "0"
     };
     if (shape.type === "box") {
       attrs.size = shape.dimensions.map(value => value / 2000).join(" ");
@@ -36,4 +36,20 @@ export function addCollisionShapes(files, entry, shapes) {
   const serializer = new XMLSerializer();
   for (const path of modified) next[path] = strToU8(serializer.serializeToString(documents.get(path)));
   return next;
+}
+
+export function enableFloorContact(files, entry, floorName, floorMask, bit) {
+  const documents = modelDocuments(files, entry);
+  const candidates = [];
+  for (const [path, xml] of documents) {
+    for (const geom of xml.querySelectorAll("worldbody > geom, worldbody frame > geom")) {
+      if (geom.getAttribute("type") === "plane") candidates.push([path, geom]);
+    }
+  }
+  const target = candidates.find(([, geom]) => geom.getAttribute("name") === floorName) ||
+    (candidates.length === 1 ? candidates[0] : null);
+  if (!target) throw Error("The ground plane cannot be identified in the project XML.");
+  const [path, geom] = target;
+  geom.setAttribute("conaffinity", floorMask | bit);
+  return {...files, [path]: strToU8(new XMLSerializer().serializeToString(documents.get(path)))};
 }
