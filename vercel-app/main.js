@@ -786,7 +786,9 @@ function prepareShaftHardware(sourceFiles, sourceEntry, model) {
       const [{shaft, relative}] = matches;
       if (shaft.id === currentRoot) continue;
       const q = relative.orientation;
-      files = attachHardware(files, sourceEntry, name, shaft.name, relative.position.toArray(), [q.w,q.x,q.y,q.z], true);
+      const attached = attachHardware(files, sourceEntry, name, shaft.name, relative.position.toArray(), [q.w, q.x, q.y, q.z], true);
+      if (attached === files) continue;
+      files = attached;
       count++;
     }
   } finally {

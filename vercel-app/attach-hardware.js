@@ -9,7 +9,10 @@ export function attachHardware(files, entry, source, target, position, quaternio
   }
   const from = bodies.get(source), to = bodies.get(target);
   if (!from || !to || source === target) throw Error("Choose a different parent body.");
-  if (from.body.contains(to.body)) throw Error("A part cannot attach to one of its own children.");
+  if (from.body.contains(to.body)) {
+    if (keepChildren) return files;
+    throw Error("A part cannot attach to one of its own children.");
+  }
   if (from.body.querySelector(":scope > joint, :scope > freejoint")) {
     throw Error("Fix the hardware's own joint before attaching it.");
   }
