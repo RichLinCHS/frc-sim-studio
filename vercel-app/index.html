@@ -100,7 +100,11 @@
 <h2 id="motor-edit-heading">Edit motor</h2><label>Motor name<input name="name" required></label><div id="motor-drive-edit" hidden><label>Powered joint<select name="joint" required></select></label><label>Motor turns per joint turn<input name="gear" type="number" step="any" required></label></div>
 <p id="rename-motor-error" role="alert"></p>
 <div><button type="button" id="cancel-motor-rename">Cancel</button> <button class="primary">Save changes</button></div>
-</form></dialog><dialog id="cad-part"><form id="cad-form">
+</form></dialog><dialog id="named-parts"><h2>Select parts by name</h2>
+<label>Filter parts <input id="named-part-filter" type="search"></label>
+<div id="named-part-options" style="max-height:50vh;overflow:auto"></div>
+<button id="close-named-parts" class="primary" type="button">Done</button>
+</dialog><dialog id="cad-part"><form id="cad-form">
 <h2>Set part motion</h2>
 <label>Part<select name="part" required></select></label>
 <label>Motion<select name="kind"><option value="hinge">Rotate (hinge)</option><option value="slide">Slide</option><option value="free">Free fall</option><option value="fixed">Fixed</option></select></label>

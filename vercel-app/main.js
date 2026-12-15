@@ -212,7 +212,7 @@ function buildInputs() {
       const rename = document.createElement("button");
       rename.type = "button";
       const jointId = model.actuator_trnid[2 * i];
-      const joint = directMotors.has(name) && model.jnt_type[jointId] === 3
+      const joint = directMotors.has(name) && isDriveHinge(jointId)
         ? physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, jointId) : null;
       rename.textContent = joint ? "Edit motor" : "Rename";
       rename.setAttribute("aria-label", rename.textContent + " " + name.replaceAll("_", " "));
@@ -238,7 +238,7 @@ function buildInputs() {
   byId("cad-form").elements.part.replaceChildren(...partNames.map(name => new Option(name, name)));
   buildJointMarkers();
   buildTransmissionPicker();
-  const joints = Array.from({length: model.njnt}, (_, i) => model.jnt_type[i] === 3
+  const joints = Array.from({length: model.njnt}, (_, i) => isDriveHinge(i)
     ? physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, i) : "").filter(Boolean);
   for (const select of [ratioForm.elements.driver, ratioForm.elements.driven]) {
     select.replaceChildren(...joints.map(name => new Option(/^roller_[1-5]$/.test(name) ? "R" + name.at(-1) : name, name)));
@@ -253,6 +253,17 @@ function buildInputs() {
     const ratio = (node.getAttribute("polycoef") || "0 1 0 0 0").trim().split(/\s+/)[1];
     return node.getAttribute("joint2") + " → " + node.getAttribute("joint1") + " · " + Number(ratio).toPrecision(4) + "×";
   }).join("\n") || "No transmission stages";
+}
+
+function mateKind(name) {
+  if (/^(?:dof_)?cylindrical(?:$|[_ -])/i.test(name || "")) return "Cylindrical mate";
+  if (/^(?:dof_)?pin[_ -]slot(?:$|[_ -])/i.test(name || "")) return "Pin-slot mate";
+  return "";
+}
+
+function isDriveHinge(index, jointModel = model) {
+  return jointModel.jnt_type[index] === 3 &&
+    !mateKind(physics.mj_id2name(jointModel, physics.mjtObj.mjOBJ_JOINT.value, index));
 }
 
 function jointAxisLabel(index) {
@@ -271,23 +282,25 @@ function buildJointMarkers() {
     if (![2, 3].includes(model.jnt_type[index])) continue;
     const name = physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, index);
     if (!name) continue;
-    const isHinge = model.jnt_type[index] === 3;
-    const element = document.createElement(isHinge ? "button" : "span");
-    if (isHinge) {
+    const isHinge = isDriveHinge(index);
+    const mate = mateKind(name);
+    const element = document.createElement("button");
+    {
       element.type = "button";
       element.onclick = () => {
         const body = physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, model.jnt_bodyid[index]);
         if (beltDriver !== null) {
-          pickBeltEndpoint(body, name);
+          if (isHinge) pickBeltEndpoint(body, name);
           return;
         }
-        selectPart(body, null, name);
-        byId("add-joint-transmission").scrollIntoView({block:"nearest"});
+        if (selectMode) togglePart(body, null, isHinge ? name : null);
+        else selectPart(body, null, isHinge ? name : null);
       };
     }
     const roller = /^roller_([1-5])$/i.exec(name);
     element.textContent = roller ? "R" + roller[1] : name.replace(/^dof_/, "").replaceAll("_", " ");
-    if (model.jnt_type[index] === 3) element.textContent += " · Hinge · " + jointAxisLabel(index);
+    if (mate) element.textContent += " · " + mate;
+    else if (isHinge) element.textContent += " · Hinge · " + jointAxisLabel(index);
     element.title = name;
     layer.append(element);
     jointMarkers.push({index, element});
@@ -725,13 +738,13 @@ function drivingHinge(name) {
   if (motor >= 0) {
     const joint = model.actuator_trnid[motor * 2];
     const jointName = physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, joint);
-    if (jointName && model.jnt_type[joint] === 3) return jointName;
+    if (jointName && isDriveHinge(joint)) return jointName;
   }
   for (let id = partId(name); id > 0; id = model.body_parentid[id]) {
     if (!model.body_jntnum[id]) continue;
     const start = model.body_jntadr[id], end = start + model.body_jntnum[id];
     for (let i = start; i < end; i++) {
-      if (model.jnt_type[i] !== 3) continue;
+      if (!isDriveHinge(i)) continue;
       const joint = physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, i);
       if (joint) return joint;
     }
@@ -796,7 +809,7 @@ function buildTransmissionPicker() {
   const picker = byId("transmission-part");
   const choices = new Map(parts);
   for (let i = 0; i < model.njnt; i++) {
-    if (model.jnt_type[i] !== 3) continue;
+    if (!isDriveHinge(i)) continue;
     const name = physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, model.jnt_bodyid[i]);
     if (name && !choices.has(name)) choices.set(name, name);
   }
@@ -842,7 +855,7 @@ function shaftNames(model, parts, rollersOnly = false) {
     const matches = rollersOnly ? /^(?:cad_\d+_)?(?:wheel|roller)[_ -]+shaft(?:[_ -]|$)/i.test(name) :
       isShaft(name) || (hint?.visible === 1 && hint.shafts === 1);
     return matches && (!model.body_jntnum[id] ||
-      (model.body_jntnum[id] === 1 && model.jnt_type[model.body_jntadr[id]] === 3));
+      (model.body_jntnum[id] === 1 && isDriveHinge(model.body_jntadr[id], model)));
   });
 }
 
@@ -1072,12 +1085,12 @@ function selectionKey(name, shape = null) {
   return JSON.stringify([name, shape?.geom ?? null]);
 }
 
-function togglePart(name, shape = null) {
+function togglePart(name, shape = null, joint = null) {
   const key = selectionKey(name, shape);
   const bodyKey = selectionKey(name);
   const existing = selectedParts.has(key) ? key : selectedParts.has(bodyKey) ? bodyKey : null;
   if (!existing) {
-    selectPart(name, shape);
+    selectPart(name, shape, joint);
     return;
   }
   selectedParts.delete(existing);
@@ -1111,7 +1124,7 @@ function selectPart(name, shape = null, joint = null) {
   const editable = Array.from(byId("cad-form").elements.part.options).some(option => option.value === name);
   byId("part-name").textContent = name.replace(/^cad_\d+_/, "").replaceAll("_", " ");
   byId("part-motion").textContent = partDescription(name);
-  if (partKind(id) === "hinge") byId("part-motion").textContent += " · " + jointAxisLabel(model.body_jntadr[id]);
+  if (isDriveHinge(model.body_jntadr[id])) byId("part-motion").textContent += " · " + jointAxisLabel(model.body_jntadr[id]);
   byId("part-actions").hidden = !editable;
   byId("collision-add").hidden = !editableParts.has(name);
   byId("mark-solid").hidden = !editableParts.has(name);
@@ -2068,7 +2081,36 @@ byId("keep-part-fixed").onclick = async () => {
     if (await rebuildProject(next, "Fixing the selected part")) message("The selected part is now fixed relative to its parent.");
   } catch (error) { message(String(error), true); }
 };
-byId("edit-part").onclick = () => openPartForm(selectedPart);
+function renderNamedParts() {
+  const filter = byId("named-part-filter").value.trim().toLowerCase();
+  const names = [...editableParts.keys()].filter(name => name.replaceAll("_", " ").toLowerCase().includes(filter));
+  const rows = names.map(name => {
+    const label = document.createElement("label");
+    label.className = "inline";
+    label.style.display = "block";
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = [...selectedParts.values()].some(item => item.name === name);
+    check.onchange = () => {
+      if (check.checked) selectPart(name);
+      else {
+        for (const [key, item] of selectedParts) if (item.name === name) selectedParts.delete(key);
+        const active = selectedParts.get(selectionKey(selectedPart, clickedShape)) || [...selectedParts.values()].at(-1);
+        selectPart(active?.name, active?.shape);
+      }
+    };
+    label.append(check, " " + name.replaceAll("_", " "));
+    return label;
+  });
+  byId("named-part-options").replaceChildren(...rows);
+}
+byId("edit-part").onclick = () => {
+  setSelectionMode(true);
+  renderNamedParts();
+  byId("named-parts").showModal();
+};
+byId("named-part-filter").oninput = renderNamedParts;
+byId("close-named-parts").onclick = () => byId("named-parts").close();
 byId("cad-form").elements.part.onchange = fillPartForm;
 byId("cad-form").elements.kind.onchange = updateMotionFields;
 byId("cancel-cad").onclick = () => byId("cad-part").close();
@@ -2076,7 +2118,7 @@ byId("select-named-part").onclick = () => {
   const name = byId("cad-form").elements.part.value;
   byId("cad-part").close();
   setSelectionMode(true);
-  selectPart(name);
+  togglePart(name);
   byId("part-selection").scrollIntoView({block:"nearest"});
 };
 byId("cad-form").onsubmit = async event => {
