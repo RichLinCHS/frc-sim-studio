@@ -18,10 +18,17 @@ export function designateGamePiece(files, entry, name, placement, shape) {
   }
   if (!source) throw Error("The selected part could not be found in the model XML.");
   const free = source.querySelector(':scope > freejoint, :scope > joint[type="free"]');
-  if ([...source.querySelectorAll("joint, freejoint")].some(joint => joint !== free)) {
-    throw Error("This part contains active joints. Select a loose game piece or use Add foam roller.");
+  const joints = [...source.querySelectorAll("joint, freejoint")].filter(joint => joint !== free);
+  if (joints.some(joint => joint.parentElement !== source)) {
+    throw Error("This part contains moving child bodies. Select the individual game piece.");
   }
+  const jointNames = new Set(joints.map(joint => joint.getAttribute("name")).filter(Boolean));
   for (const xml of documents.values()) {
+    for (const ref of xml.querySelectorAll("[joint], [joint1], [joint2], [objname][objtype=joint], [refname][reftype=joint]")) {
+      if (["joint", "joint1", "joint2", "objname", "refname"].some(attr => jointNames.has(ref.getAttribute(attr)))) {
+        throw Error("This joint is used by a motor, transmission, or sensor. Select a loose part or disconnect the joint first.");
+      }
+    }
     if ([...xml.querySelectorAll("equality > [body1], equality > [body2]")].some(node =>
       node.getAttribute("body1") === name || node.getAttribute("body2") === name)) {
       throw Error("This part is constrained to the assembly. Select a loose game piece.");
@@ -34,6 +41,7 @@ export function designateGamePiece(files, entry, name, placement, shape) {
   for (const attr of ["euler", "axisangle", "xyaxes", "zaxis"]) body.removeAttribute(attr);
   body.setAttribute("pos", placement.position.join(" "));
   body.setAttribute("quat", placement.rotation.join(" "));
+  for (const joint of body.querySelectorAll(':scope > joint:not([type="free"])')) joint.remove();
   if (!free) body.prepend(main.createElement("freejoint"));
   const replaced = new Set();
   for (const geom of body.querySelectorAll("geom")) {

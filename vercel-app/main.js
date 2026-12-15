@@ -700,7 +700,6 @@ function selectPart(name) {
   const pieceHint = byId("use-as-piece-hint");
   const reason = id === foamBody ? "This is already the game piece. Use Move game piece to position it."
     : !editableParts.has(name) ? "This part cannot be edited in the model file."
-    : !["fixed", "free"].includes(partKind(id)) ? "This part has a joint. Disconnect its drive and use Keep fixed if you intend to detach it."
     : "";
   pieceButton.disabled = !!reason;
   pieceHint.textContent = reason;
@@ -1302,9 +1301,18 @@ for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
   });
 }
 
-byId("use-as-piece").onclick = async () => {
-  const name = selectedPart, id = partId(name);
+const detachPieceDialog = byId("detach-piece-dialog");
+let partToDetach;
+
+async function convertGamePiece(name, confirmDetach = false) {
+  const id = partId(name);
   if (id < 1) return;
+  if (!confirmDetach && model.body_jntnum[id] && partKind(id) !== "free") {
+    partToDetach = name;
+    byId("detach-piece-error").textContent = "";
+    detachPieceDialog.showModal();
+    return;
+  }
   try {
     const bounds = localPartBounds(id);
     if (bounds.isEmpty()) throw Error("The selected part needs visible geometry.");
@@ -1319,11 +1327,24 @@ byId("use-as-piece").onclick = async () => {
       position:Array.from(data.xpos.slice(id * 3, id * 3 + 3)),
       rotation:Array.from(data.xquat.slice(id * 4, id * 4 + 4))
     }, shape);
+    if (confirmDetach) detachPieceDialog.close();
     if (await rebuildProject(next, "Setting up the imported game piece")) {
       setFoamMode(true);
       message(name.replaceAll("_", " ") + " is now a movable game piece with solid contact.");
-    }
-  } catch (error) { message(error.message || String(error), true); }
+    } else if (confirmDetach) detachPieceDialog.showModal();
+  } catch (error) {
+    if (confirmDetach) {
+      if (!detachPieceDialog.open) detachPieceDialog.showModal();
+      byId("detach-piece-error").textContent = error.message || String(error);
+    } else message(error.message || String(error), true);
+  }
+}
+
+byId("use-as-piece").onclick = () => convertGamePiece(selectedPart);
+byId("cancel-detach-piece").onclick = () => detachPieceDialog.close();
+byId("detach-piece-form").onsubmit = event => {
+  event.preventDefault();
+  convertGamePiece(partToDetach, true);
 };
 
 function foamObjects() {

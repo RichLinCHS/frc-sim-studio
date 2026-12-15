@@ -67,7 +67,12 @@
       <p id="import-status" role="status" aria-live="polite"></p><p id="import-time" hidden></p>
     </section>
   </div>
-</main><dialog id="motor"><form id="motor-form"><h2>Add Kraken X60</h2><label>Motor<select name="source" required></select></label><label>Powered joint<select name="shaft" required></select></label><label>Motor name<input name="name" value="Kraken_new" required></label><label>Motor turns per shaft turn<input name="reduction" type="number" min=".001" step="any" required></label><label>Motor current limit (A, optional)<input name="limit" type="number" min=".1" max="366" step="any" placeholder="40"></label><p id="motor-error" role="alert"></p><div><button type="button" id="cancel-motor">Cancel</button> <button class="primary">Add motor</button></div></form></dialog><dialog id="delete-part-dialog"><form id="delete-part-form">
+</main><dialog id="motor"><form id="motor-form"><h2>Add Kraken X60</h2><label>Motor<select name="source" required></select></label><label>Powered joint<select name="shaft" required></select></label><label>Motor name<input name="name" value="Kraken_new" required></label><label>Motor turns per shaft turn<input name="reduction" type="number" min=".001" step="any" required></label><label>Motor current limit (A, optional)<input name="limit" type="number" min=".1" max="366" step="any" placeholder="40"></label><p id="motor-error" role="alert"></p><div><button type="button" id="cancel-motor">Cancel</button> <button class="primary">Add motor</button></div></form></dialog><dialog id="detach-piece-dialog"><form id="detach-piece-form">
+<h2>Detach this part?</h2>
+<p>This removes the part’s current joint and makes it a free game piece. Motor and transmission links prevent detaching.</p>
+<p id="detach-piece-error" role="alert"></p>
+<div><button id="cancel-detach-piece" type="button">Cancel</button> <button class="primary">Detach and use as game piece</button></div>
+</form></dialog><dialog id="delete-part-dialog"><form id="delete-part-form">
 <h2>Delete part?</h2><p id="delete-part-description"></p>
 <p>This also removes child parts and any motors, contacts, or constraints that reference them.</p>
 <p id="delete-part-error" role="alert"></p>
