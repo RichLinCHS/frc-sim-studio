@@ -44,7 +44,7 @@ const rotation = new THREE.Matrix4();
 const raycaster = new THREE.Raycaster();
 const cursor = new THREE.Vector2();
 let beltDriver = null;
-const selectedParts = new Set();
+const selectedParts = new Map();
 let selectedPart = null, selectMode = false, pointerStart = null;
 let needsRender = true;
 let foamMode = false, foamDrag = null, foamBody = -1;
@@ -313,7 +313,7 @@ byId("solid-view").onchange = event => {
   clearObjects();
   makeObjects();
   syncPose();
-  selectPart(selectedPart);
+  selectPart(selectedPart, clickedShape);
   message(event.target.checked ? "Solid view includes hidden and collision geometry from the model." : "");
 };
 
@@ -365,10 +365,12 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false, compil
   setupFoamDrag();
   renderPhysicsSetup();
   if (!preserveCamera) setSelectionMode(false);
-  if (preserveCamera) {
-    for (const name of selectedParts) if (partId(name) <= 0) selectedParts.delete(name);
+  const retainedBodies = preserveCamera ? new Set([...selectedParts.values()].map(item => item.name)) : [];
+  selectedParts.clear();
+  for (const name of retainedBodies) {
+    if (partId(name) > 0) selectedParts.set(selectionKey(name), {name, shape:null});
   }
-  selectPart(partId(previousPart) > 0 ? previousPart : [...selectedParts].at(-1));
+  selectPart(partId(previousPart) > 0 ? previousPart : [...selectedParts.values()].at(-1)?.name);
   readings();
 }
 
@@ -1066,32 +1068,43 @@ byId("delete-part-form").onsubmit = async event => {
   }
 };
 
+function selectionKey(name, shape = null) {
+  return JSON.stringify([name, shape?.geom ?? null]);
+}
+
 function togglePart(name, shape = null) {
-  if (!selectedParts.has(name)) {
+  const key = selectionKey(name, shape);
+  const bodyKey = selectionKey(name);
+  const existing = selectedParts.has(key) ? key : selectedParts.has(bodyKey) ? bodyKey : null;
+  if (!existing) {
     selectPart(name, shape);
     return;
   }
-  selectedParts.delete(name);
-  if (selectedPart === name) selectPart([...selectedParts].at(-1));
-  else selectPart(selectedPart, clickedShape);
+  selectedParts.delete(existing);
+  const active = selectedParts.get(selectionKey(selectedPart, clickedShape)) || [...selectedParts.values()].at(-1);
+  selectPart(active?.name, active?.shape);
 }
 
 function selectPart(name, shape = null, joint = null) {
-  if (name) selectedParts.add(name);
+  const id = partId(name);
+  if (id > 0) selectedParts.set(selectionKey(name, shape), {name, shape});
   else selectedParts.clear();
   clickedShape = shape;
   needsRender = true;
-  const id = partId(name);
   selectedPart = id > 0 ? name : null;
-  const selectedIds = new Set([...selectedParts].map(partId).filter(body => body > 0));
+  const bodies = new Set(), geometries = new Set();
+  for (const item of selectedParts.values()) {
+    if (item.shape) geometries.add(item.shape.geom);
+    else bodies.add(partId(item.name));
+  }
   for (const item of [...drawn, ...flexDrawn]) {
-    const color = item.body === id ? (shape && shape.geom === item.i ? 0x3ddab7 : 0x148f71)
-      : selectedIds.has(item.body) ? 0x116954 : 0x000000;
-    item.object.material.emissive.setHex(color);
+    const selected = bodies.has(item.body) || geometries.has(item.i);
+    const active = item.body === id && (!shape || shape.geom === item.i);
+    item.object.material.emissive.setHex(selected ? (active ? 0x3ddab7 : 0x116954) : 0x000000);
   }
   const summary = byId("part-selection-summary");
-  summary.hidden = selectedIds.size < 2;
-  summary.textContent = selectedIds.size + " parts selected. Controls below apply to the active part.";
+  summary.hidden = selectedParts.size < 2;
+  summary.textContent = selectedParts.size + " parts selected. Controls below apply to the active part.";
   const section = byId("part-selection");
   section.hidden = !selectedPart;
   if (!selectedPart) return;
@@ -1481,7 +1494,6 @@ function setSelectionMode(enabled) {
     beltDriver = null;
     byId("pick-belt").textContent = "Pick belt pulleys";
     byId("belt-pick-status").hidden = true;
-    selectPart(null);
   }
 }
 
@@ -1933,7 +1945,7 @@ function pickPart(event) {
     return;
   }
   if (!name) return;
-  if (selectedParts.has(name) || !Number.isInteger(picked.i)) { togglePart(name); return; }
+  if (!Number.isInteger(picked.i)) { togglePart(name); return; }
   const {all} = partContacts(model, picked.body);
   const geomName = physics.mj_id2name(model, physics.mjtObj.mjOBJ_GEOM.value, picked.i);
   const i = picked.i, a = i * 6;
@@ -2032,6 +2044,7 @@ function openPartForm(name) {
   byId("cad-part").showModal();
 }
 
+byId("clear-part-selection").onclick = () => selectPart(null);
 byId("pick-parts").onclick = () => {
   if (model) setSelectionMode(!selectMode);
 };
