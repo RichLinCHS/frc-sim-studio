@@ -121,3 +121,48 @@ export function krakenAttributes(shaft, name, reduction, currentLimit) {
     biastype: "affine", biasprm: "0 0 " + (-gain * ke), ctrllimited: "true", ctrlrange: "-12 12",
     forcelimited: "true", forcerange: -cap + " " + cap};
 }
+
+export function motorRenames(xml) {
+  const record = xml.querySelector('custom > text[name="frc_motor_renames"]');
+  try { return new Map(JSON.parse(record?.getAttribute("data") || "[]")); }
+  catch { return new Map(); }
+}
+
+export function renameMotor(files, entry, before, after) {
+  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(after)) throw Error("Start the name with a letter and use only letters, numbers, or underscores.");
+  const documents = modelDocuments(files, entry);
+  const actuators = [...documents].flatMap(([path, xml]) =>
+    [...xml.querySelectorAll("actuator > [name]")].map(node => ({path, node})));
+  const source = actuators.find(({node}) => node.getAttribute("name") === before);
+  if (!source) throw Error("Could not find that motor in the project XML.");
+  if (before === after) return files;
+  if (actuators.some(({node}) => node.getAttribute("name") === after)) throw Error("That motor name already exists.");
+  source.node.setAttribute("name", after);
+  const changed = new Set([source.path, entry]);
+  for (const [path, xml] of documents) {
+    for (const element of xml.querySelectorAll("[actuator], [actuator1], [actuator2], [objname], [refname]")) {
+      for (const attr of ["actuator", "actuator1", "actuator2"]) {
+        if (element.getAttribute(attr) === before) { element.setAttribute(attr, after); changed.add(path); }
+      }
+      for (const [ref, type] of [["objname", "objtype"], ["refname", "reftype"]]) {
+        if (element.getAttribute(type) === "actuator" && element.getAttribute(ref) === before) {
+          element.setAttribute(ref, after);
+          changed.add(path);
+        }
+      }
+    }
+  }
+  const xml = documents.get(entry);
+  const root = xml.documentElement;
+  const aliases = motorRenames(xml);
+  for (const [original, current] of aliases) if (current === before) aliases.set(original, after);
+  if (!aliases.has(before)) aliases.set(before, after);
+  const custom = root.querySelector(":scope > custom") || root.appendChild(xml.createElement("custom"));
+  const record = custom.querySelector('text[name="frc_motor_renames"]') || custom.appendChild(xml.createElement("text"));
+  record.setAttribute("name", "frc_motor_renames");
+  record.setAttribute("data", JSON.stringify([...aliases]));
+  const saved = {...files};
+  const writer = new XMLSerializer();
+  for (const path of changed) saved[path] = strToU8(writer.serializeToString(documents.get(path)));
+  return saved;
+}

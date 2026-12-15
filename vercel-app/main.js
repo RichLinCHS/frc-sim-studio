@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {strFromU8, strToU8} from "fflate";
-import {loadEngine, compile, loadCompiled, saveZip, changeRatio, addKraken} from "./model.js";
+import {loadEngine, compile, loadCompiled, saveZip, changeRatio, addKraken, renameMotor, motorRenames} from "./model.js";
 import {changeCompliance, contactProfiles, partContacts} from "./compliance.js";
 import {prepareUrdf, jointEditParts, setJoint} from "./cad.js";
 import {mountImportPage} from "./import-page.js";
@@ -20,6 +20,7 @@ const KT = 7.09 / 366;
 let physics, model, data, files, entry, timestep, running = false;
 let jointMarkers = [];
 let editableParts = new Map();
+let actuatorAliases = new Map();
 const pendingCollisions = [];
 const pendingDeformations = new Map();
 let flexDrawn = [];
@@ -154,6 +155,7 @@ function syncPose() {
 
 function buildInputs() {
   byId("controls").replaceChildren();
+  actuatorAliases = motorRenames(new DOMParser().parseFromString(strFromU8(files[entry]), "application/xml"));
   const actuatorType = physics.mjtObj.mjOBJ_ACTUATOR.value;
   motors = Array.from({length: model.nu}, (_, i) => {
     const name = physics.mj_id2name(model, actuatorType, i) || "Drive " + (i + 1);
@@ -174,6 +176,14 @@ function buildInputs() {
     slider.oninput = () => { data.ctrl[i] = Number(slider.value); readings(); };
     const reading = document.createElement("small");
     card.append(label, slider, reading);
+    if (name !== "Foam_push_N" && name !== "emsc" && !name.startsWith("Drive ")) {
+      const rename = document.createElement("button");
+      rename.type = "button";
+      rename.textContent = "Rename";
+      rename.setAttribute("aria-label", "Rename " + name.replaceAll("_", " "));
+      rename.onclick = () => openRenameMotor(name);
+      card.append(rename);
+    }
     byId("controls").append(card);
     return {name, setting, reading, slider};
   });
@@ -298,7 +308,7 @@ function readings() {
   byId("time").textContent = data.time.toFixed(2) + " s";
   for (const [i, item] of motors.entries()) {
     const isFoam = item.name === "Foam_push_N";
-    const isKraken = /Kraken/i.test(item.name);
+    const isKraken = /Kraken/i.test(item.name) || [...actuatorAliases].some(([original, current]) => current === item.name && /Kraken/i.test(original));
     const force = data.actuator_force[i];
     item.setting.textContent = Number(data.ctrl[i]).toFixed(1) + (isFoam ? " N" : isKraken ? " V" : "");
     item.reading.textContent = isFoam ? force.toFixed(2) + " N applied" : force.toFixed(3) + " N·m actuator effort · "
@@ -480,7 +490,9 @@ function selectedMotorName(name) {
 
 function drivingHinge(name) {
   if (!name) return null;
-  const motor = physics.mj_name2id(model, physics.mjtObj.mjOBJ_ACTUATOR.value, selectedMotorName(name));
+  const expected = selectedMotorName(name);
+  let motor = physics.mj_name2id(model, physics.mjtObj.mjOBJ_ACTUATOR.value, expected);
+  if (motor < 0 && actuatorAliases.has(expected)) motor = physics.mj_name2id(model, physics.mjtObj.mjOBJ_ACTUATOR.value, actuatorAliases.get(expected));
   if (motor >= 0) {
     const joint = model.actuator_trnid[motor * 2];
     const jointName = physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, joint);
@@ -531,7 +543,9 @@ function buildTransmissionPicker() {
     const row = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
-    const assigned = physics.mj_name2id(model, physics.mjtObj.mjOBJ_ACTUATOR.value, selectedMotorName(name)) >= 0;
+    const expected = selectedMotorName(name);
+    const assigned = [expected, actuatorAliases.get(expected)].filter(Boolean).some(candidate =>
+      physics.mj_name2id(model, physics.mjtObj.mjOBJ_ACTUATOR.value, candidate) >= 0);
     button.textContent = (assigned ? "Select " : "Set up ") + label.replaceAll("_", " ");
     button.onclick = () => {
       setSelectionMode(true);
@@ -1198,6 +1212,30 @@ byId("motor-form").elements.source.onchange = event => {
   const fields = event.target.form.elements;
   fields.name.value = event.target.value === "__new_kraken__" ? "Kraken_new"
     : event.target.value ? selectedMotorName(event.target.value) : "";
+};
+
+let motorToRename;
+function openRenameMotor(name) {
+  motorToRename = name;
+  byId("rename-motor-form").elements.name.value = name;
+  byId("rename-motor-error").textContent = "";
+  byId("rename-motor").showModal();
+}
+byId("cancel-motor-rename").onclick = () => byId("rename-motor").close();
+byId("rename-motor-form").onsubmit = async event => {
+  event.preventDefault();
+  const dialog = byId("rename-motor");
+  const name = event.currentTarget.elements.name.value.trim();
+  try {
+    const next = renameMotor(files, entry, motorToRename, name);
+    dialog.close();
+    if (next === files) return;
+    if (await rebuildProject(next, "Renaming the motor")) message("Motor renamed to " + name + ".");
+    else dialog.showModal();
+  } catch (error) {
+    if (!dialog.open) dialog.showModal();
+    byId("rename-motor-error").textContent = error.message || String(error);
+  }
 };
 
 function openMotorForm(shaft, source) {

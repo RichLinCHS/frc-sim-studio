@@ -62,7 +62,11 @@
       <p id="import-status" role="status" aria-live="polite"></p><p id="import-time" hidden></p>
     </section>
   </div>
-</main><dialog id="motor"><form id="motor-form"><h2>Add Kraken X60</h2><label>Motor<select name="source" required></select></label><label>Powered joint<select name="shaft" required></select></label><label>Motor name<input name="name" value="Kraken_new" required></label><label>Motor turns per shaft turn<input name="reduction" type="number" min=".001" step="any" required></label><label>Motor current limit (A, optional)<input name="limit" type="number" min=".1" max="366" step="any" placeholder="40"></label><p id="motor-error" role="alert"></p><div><button type="button" id="cancel-motor">Cancel</button> <button class="primary">Add motor</button></div></form></dialog><dialog id="cad-part"><form id="cad-form">
+</main><dialog id="motor"><form id="motor-form"><h2>Add Kraken X60</h2><label>Motor<select name="source" required></select></label><label>Powered joint<select name="shaft" required></select></label><label>Motor name<input name="name" value="Kraken_new" required></label><label>Motor turns per shaft turn<input name="reduction" type="number" min=".001" step="any" required></label><label>Motor current limit (A, optional)<input name="limit" type="number" min=".1" max="366" step="any" placeholder="40"></label><p id="motor-error" role="alert"></p><div><button type="button" id="cancel-motor">Cancel</button> <button class="primary">Add motor</button></div></form></dialog><dialog id="rename-motor"><form id="rename-motor-form">
+<h2>Rename motor</h2><label>New name<input name="name" required></label>
+<p id="rename-motor-error" role="alert"></p>
+<div><button type="button" id="cancel-motor-rename">Cancel</button> <button class="primary">Save name</button></div>
+</form></dialog><dialog id="cad-part"><form id="cad-form">
 <h2>Set part motion</h2>
 <label>Part<select name="part" required></select></label>
 <label>Motion<select name="kind"><option value="hinge">Rotate (hinge)</option><option value="slide">Slide</option><option value="free">Free fall</option><option value="fixed">Fixed</option></select></label>
