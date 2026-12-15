@@ -42,6 +42,7 @@ let orbit;
 const rotation = new THREE.Matrix4();
 const raycaster = new THREE.Raycaster();
 const cursor = new THREE.Vector2();
+let beltDriver = null;
 let selectedPart = null, selectMode = false, pointerStart = null;
 let needsRender = true;
 let foamMode = false, foamDrag = null, foamBody = -1;
@@ -208,6 +209,7 @@ function buildInputs() {
   for (const select of [ratioForm.elements.driver, ratioForm.elements.driven]) {
     select.replaceChildren(...joints.map(name => new Option(/^roller_[1-5]$/.test(name) ? "R" + name.at(-1) : name, name)));
   }
+  byId("pick-belt").disabled = joints.length < 2;
   if (joints.length > 1) ratioForm.elements.driven.selectedIndex = 1;
   byId("apply").disabled = joints.length < 2;
   byId("add-motor").disabled = !joints.length;
@@ -478,6 +480,21 @@ mountImportPage({
         if (shafts.estimated) imported.notice += " Estimated mass for " + shafts.estimated + " shafts without CAD inertia.";
         if (shafts.skipped) imported.notice += " " + shafts.skipped + " shaft bodies need manual joint setup.";
       }
+      const hardware = prepareShaftHardware(imported.files, imported.entry, candidate);
+      if (hardware.count) {
+        progress("Attaching " + hardware.count + " parts to their shafts…");
+        try {
+          const rebuilt = await compileInBackground(hardware.files, imported.entry, units, progress, signal);
+          const replacement = rebuilt.model || loadCompiled(physics, rebuilt.binary);
+          candidate.delete();
+          candidate = replacement;
+          imported.files = rebuilt.imported.files;
+          imported.notice += " Attached " + hardware.count + " parts to matching shafts.";
+        } catch (error) {
+          if (signal.aborted) throw error;
+          imported.notice += " Automatic shaft attachment could not compile. Use Attach to shaft or parent.";
+        }
+      }
       progress("Drawing the model…");
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       signal.throwIfAborted();
@@ -675,6 +692,53 @@ function shaftBounds(model, body) {
     bounds.union(new THREE.Box3(center.clone().sub(half), center.add(half)).applyMatrix4(transform));
   }
   return bounds;
+}
+
+function prepareShaftHardware(sourceFiles, sourceEntry, model) {
+  const parts = jointEditParts(sourceFiles, sourceEntry);
+  const bodyId = name => physics.mj_name2id(model, physics.mjtObj.mjOBJ_BODY.value, name);
+  const shafts = shaftNames(model, parts).flatMap(name => {
+    const id = bodyId(name);
+    if (!model.body_jntnum[id]) return [];
+    const bounds = shaftBounds(model, id);
+    return bounds.isEmpty() ? [] : [{name, id, bounds, joint:model.body_jntadr[id]}];
+  });
+  if (!shafts.length) return {files:sourceFiles, count:0};
+  const parents = new Set(model.body_parentid);
+  const pose = new physics.MjData(model);
+  let files = sourceFiles, count = 0;
+  try {
+    physics.mj_kinematics(model, pose);
+    for (const name of parts.keys()) {
+      if (!/(?:^|[^a-z])(?:wheel|pulley|sprocket|gear)(?:$|[^a-z])/i.test(name) ||
+          /shaft|axle|bearing|mount|motor|guard|plate|spacer|housing|gearbox|belt|chain/i.test(name)) continue;
+      const id = bodyId(name);
+      if (id <= 0 || model.body_jntnum[id] || parents.has(id)) continue;
+      const assembly = model.body_weldid[id];
+      if (shafts.some(shaft => shaft.id === assembly)) continue;
+      const bounds = shaftBounds(model, id);
+      if (bounds.isEmpty()) continue;
+      const center = bounds.getCenter(new THREE.Vector3());
+      const matches = shafts.flatMap(shaft => {
+        if (model.body_weldid[model.body_parentid[shaft.id]] !== assembly) return [];
+        const relative = relativeBodyPose(pose, id, shaft.id);
+        const point = center.clone().applyQuaternion(relative.orientation).add(relative.position);
+        const axis = new THREE.Vector3().fromArray(model.jnt_axis, shaft.joint * 3);
+        const offset = point.clone().sub(new THREE.Vector3().fromArray(model.jnt_pos, shaft.joint * 3));
+        const radial = offset.addScaledVector(axis, -offset.dot(axis)).length();
+        return radial <= .002 && shaft.bounds.clone().expandByScalar(.002).containsPoint(point)
+          ? [{shaft, relative}] : [];
+      });
+      if (matches.length !== 1) continue;
+      const [{shaft, relative}] = matches;
+      const q = relative.orientation;
+      files = attachHardware(files, sourceEntry, name, shaft.name, relative.position.toArray(), [q.w,q.x,q.y,q.z]);
+      count++;
+    }
+  } finally {
+    pose.delete();
+  }
+  return {files, count};
 }
 
 function prepareShaftHinges(sourceFiles, sourceEntry, model, rollersOnly = false, preserveJoints = false) {
@@ -1084,8 +1148,7 @@ byId("apply-collisions").onclick = async () => {
 const hardwareForm = byId("hardware-form");
 const hardwareDialog = byId("hardware-dialog");
 const hardwareError = byId("hardware-error");
-function relativeHardwarePose(source, parent) {
-  const moving = partId(source), target = partId(parent);
+function relativeBodyPose(data, moving, target) {
   const position = id => new THREE.Vector3().fromArray(data.xpos, id * 3);
   const orientation = id => {
     const q = data.xquat, i = id * 4;
@@ -1095,10 +1158,13 @@ function relativeHardwarePose(source, parent) {
   return {position: position(moving).sub(position(target)).applyQuaternion(inverse),
     orientation: inverse.multiply(orientation(moving))};
 }
+function relativeHardwarePose(source, parent) {
+  return relativeBodyPose(data, partId(source), partId(parent));
+}
 hardwareForm.elements.parent.onchange = () => {
   const parent = hardwareForm.elements.parent.value;
   hardwareForm.elements.position.value = parent ? relativeHardwarePose(selectedPart, parent).position
-    .toArray().map(value => Number((value * 1000).toFixed(4))).join(" ") : "";
+    .toArray().map(value => value * 1000).join(" ") : "";
 };
 byId("attach-hardware").onclick = () => {
   const moving = partId(selectedPart);
@@ -1193,7 +1259,12 @@ function setSelectionMode(enabled) {
   byId("pick-parts").textContent = enabled ? "Done selecting" : "Select parts";
   viewport.classList.toggle("picking", enabled);
   if (orbit) orbit.enabled = !enabled && !foamMode;
-  if (!enabled) selectPart(null);
+  if (!enabled) {
+    beltDriver = null;
+    byId("pick-belt").textContent = "Pick belt pulleys";
+    byId("belt-pick-status").hidden = true;
+    selectPart(null);
+  }
 }
 
 function setPointerRay(event) {
@@ -1633,6 +1704,10 @@ function pickPart(event) {
   const picked = hits.map(hit => objects.find(item => item.object === hit.object))
     .find(item => item && item.body > 0 && item.type !== 0);
   const name = picked && physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, picked.body);
+  if (beltDriver !== null) {
+    if (name) pickBeltEndpoint(name);
+    return;
+  }
   if (!name || !Number.isInteger(picked.i)) { selectPart(name || null); return; }
   const {all} = partContacts(model, picked.body);
   const geomName = physics.mj_id2name(model, physics.mjtObj.mjOBJ_GEOM.value, picked.i);
@@ -1655,6 +1730,39 @@ function pickPart(event) {
   });
   selectPart(name, {body:name, name:geomName, index:all.indexOf(i), count:all.length,
     geom:i, proxy:proxies.length === 1 ? proxies[0] : null});
+}
+
+byId("pick-belt").onclick = () => {
+  if (beltDriver !== null) {
+    setSelectionMode(false);
+    return;
+  }
+  setSelectionMode(true);
+  beltDriver = "";
+  byId("pick-belt").textContent = "Cancel belt selection";
+  const status = byId("belt-pick-status");
+  status.hidden = false;
+  status.textContent = "Click the driving pulley or shaft.";
+};
+
+function pickBeltEndpoint(name) {
+  const joint = drivingHinge(name);
+  const status = byId("belt-pick-status");
+  if (!joint || beltDriver === joint) {
+    status.textContent = "Choose a part on a different rotating shaft.";
+    return;
+  }
+  if (!beltDriver) {
+    beltDriver = joint;
+    status.textContent = "Driver: " + name + ". Click the driven pulley or shaft.";
+    return;
+  }
+  ratioForm.elements.driver.value = beltDriver;
+  ratioForm.elements.driven.value = joint;
+  ratioForm.elements.reverse.checked = false;
+  setSelectionMode(false);
+  ratioForm.elements.ratio.focus();
+  message("Belt endpoints selected. Enter the pulley tooth counts and select Apply ratio.");
 }
 
 function partKind(id) {
