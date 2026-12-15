@@ -128,6 +128,20 @@ export function motorRenames(xml) {
   catch { return new Map(); }
 }
 
+export function retargetMotor(files, entry, name, joint, gear) {
+  if (!joint || !Number.isFinite(gear) || !gear) throw Error("Choose a powered hinge and enter a nonzero ratio.");
+  for (const [path, xml] of modelDocuments(files, entry)) {
+    const motor = [...xml.querySelectorAll("actuator > [name][joint]")].find(node => node.getAttribute("name") === name);
+    if (!motor) continue;
+    const components = (motor.getAttribute("gear") || "").trim().split(/\s+/);
+    components[0] = String(gear);
+    motor.setAttribute("joint", joint);
+    motor.setAttribute("gear", components.join(" "));
+    return {...files, [path]: strToU8(new XMLSerializer().serializeToString(xml))};
+  }
+  throw Error("Could not find a motor with an explicit joint in the project XML.");
+}
+
 export function renameMotor(files, entry, before, after) {
   if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(after)) throw Error("Start the name with a letter and use only letters, numbers, or underscores.");
   const documents = modelDocuments(files, entry);

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {strFromU8, strToU8} from "fflate";
-import {loadEngine, compile, loadCompiled, saveZip, changeRatio, addKraken, renameMotor, motorRenames} from "./model.js";
+import {loadEngine, compile, loadCompiled, saveZip, changeRatio, addKraken, renameMotor, retargetMotor, modelDocuments, motorRenames} from "./model.js";
 import {changeCompliance, contactProfiles, partContacts} from "./compliance.js";
 import {prepareUrdf, jointEditParts, setJoint} from "./cad.js";
 import {mountImportPage} from "./import-page.js";
@@ -162,6 +162,8 @@ function syncPose() {
 function buildInputs() {
   byId("controls").replaceChildren();
   actuatorAliases = motorRenames(new DOMParser().parseFromString(strFromU8(files[entry]), "application/xml"));
+  const directMotors = new Set([...modelDocuments(files, entry).values()].flatMap(xml =>
+    [...xml.querySelectorAll("actuator > [name][joint]")].map(node => node.getAttribute("name"))));
   const actuatorType = physics.mjtObj.mjOBJ_ACTUATOR.value;
   motors = Array.from({length: model.nu}, (_, i) => {
     const name = physics.mj_id2name(model, actuatorType, i) || "Drive " + (i + 1);
@@ -185,9 +187,17 @@ function buildInputs() {
     if (name !== "Foam_push_N" && name !== "emsc" && !name.startsWith("Drive ")) {
       const rename = document.createElement("button");
       rename.type = "button";
-      rename.textContent = "Rename";
-      rename.setAttribute("aria-label", "Rename " + name.replaceAll("_", " "));
-      rename.onclick = () => openRenameMotor(name);
+      const jointId = model.actuator_trnid[2 * i];
+      const joint = directMotors.has(name) && model.jnt_type[jointId] === 3
+        ? physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, jointId) : null;
+      rename.textContent = joint ? "Edit motor" : "Rename";
+      rename.setAttribute("aria-label", rename.textContent + " " + name.replaceAll("_", " "));
+      rename.onclick = () => openRenameMotor(name, joint, model.actuator_gear[6 * i]);
+      if (joint) {
+        const powered = document.createElement("small");
+        powered.textContent = "Powers " + joint;
+        card.append(powered);
+      }
       card.append(rename);
     }
     byId("controls").append(card);
@@ -1888,9 +1898,16 @@ byId("motor-form").elements.source.onchange = event => {
 };
 
 let motorToRename;
-function openRenameMotor(name) {
+function openRenameMotor(name, joint, gear) {
   motorToRename = name;
-  byId("rename-motor-form").elements.name.value = name;
+  const fields = byId("rename-motor-form").elements;
+  fields.name.value = name;
+  byId("motor-edit-heading").textContent = joint ? "Edit motor" : "Rename motor";
+  byId("motor-drive-edit").hidden = !joint;
+  fields.joint.disabled = fields.gear.disabled = !joint;
+  fields.joint.replaceChildren(...[...ratioForm.elements.driver.options].map(option => option.cloneNode(true)));
+  fields.joint.value = joint || "";
+  fields.gear.value = joint ? gear : "";
   byId("rename-motor-error").textContent = "";
   byId("rename-motor").showModal();
 }
@@ -1898,12 +1915,14 @@ byId("cancel-motor-rename").onclick = () => byId("rename-motor").close();
 byId("rename-motor-form").onsubmit = async event => {
   event.preventDefault();
   const dialog = byId("rename-motor");
-  const name = event.currentTarget.elements.name.value.trim();
+  const fields = event.currentTarget.elements;
+  const name = fields.name.value.trim();
   try {
-    const next = renameMotor(files, entry, motorToRename, name);
+    const edited = fields.joint.disabled ? files : retargetMotor(files, entry, motorToRename, fields.joint.value, Number(fields.gear.value));
+    const next = renameMotor(edited, entry, motorToRename, name);
     dialog.close();
     if (next === files) return;
-    if (await rebuildProject(next, "Renaming the motor")) message("Motor renamed to " + name + ".");
+    if (await rebuildProject(next, "Updating the motor")) message("Motor settings saved.");
     else dialog.showModal();
   } catch (error) {
     if (!dialog.open) dialog.showModal();
