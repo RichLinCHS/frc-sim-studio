@@ -9,7 +9,7 @@ import starter from "./starter.xml?raw";
 import {plateEstimate, readPlateSettings, samplePlateContact, savePlateSettings} from "./plate-load.js";
 import {addCollisionShapes, enableFloorContact} from "./collision-setup.js";
 import {deformableCylinders, makeDeformable} from "./deformable-parts.js";
-import {attachHardware} from "./attach-hardware.js";
+import {attachHardware, stabilizeIntakeFixtures} from "./attach-hardware.js";
 import {missingSolidShapes} from "./solid-shapes.js";
 import {designateGamePiece, importedPieceName} from "./game-piece.js";
 import {deleteClickedShape, deletePart, detachClickedShape, reframeShaft, seedShaftInertia} from "./part-edit.js";
@@ -506,11 +506,21 @@ mountImportPage({
   ready: () => !!physics,
   pause,
   async open(files, entry, units, label, progress, signal) {
-    const {imported, binary, model: compiled} = await compileInBackground(files, entry, units, progress, signal, true);
+    const savedMjcf = !!entry && /\.xml$/i.test(entry);
+    const mounted = savedMjcf ? stabilizeIntakeFixtures(files, entry) : {files, count:0};
+    let result;
+    try {
+      result = await compileInBackground(mounted.files, entry, units, progress, signal, true);
+      if (mounted.count) result.imported.notice += " Fixed " + mounted.count + " fixtures and belt or chain visuals to their mounts.";
+    } catch (error) {
+      if (!mounted.count || signal.aborted) throw error;
+      result = await compileInBackground(files, entry, units, progress, signal, true);
+      result.imported.notice += " Kept the saved fixture joints because the mounting repair did not compile.";
+    }
+    const {imported, binary, model:compiled} = result;
     let candidate = compiled || loadCompiled(physics, binary);
     try {
       {
-        const savedMjcf = !!entry && /\.xml$/i.test(entry);
         const shafts = prepareShaftHinges(imported.files, imported.entry, candidate, false, savedMjcf);
         if (shafts.changed) {
           progress("Setting up " + shafts.changed + " shaft hinges along Local Y…");
@@ -529,16 +539,19 @@ mountImportPage({
         if (shafts.estimated) imported.notice += " Estimated mass for " + shafts.estimated + " shafts without CAD inertia.";
         if (shafts.skipped) imported.notice += " " + shafts.skipped + " shaft bodies need manual joint setup.";
       }
-      const hardware = prepareShaftHardware(imported.files, imported.entry, candidate);
-      if (hardware.count) {
-        progress("Attaching " + hardware.count + " parts to their shafts…");
+      const fixtures = savedMjcf ? {files:imported.files, count:0}
+        : stabilizeIntakeFixtures(imported.files, imported.entry);
+      const hardware = prepareShaftHardware(fixtures.files, imported.entry, candidate);
+      if (hardware.count || fixtures.count) {
+        progress("Applying shaft attachments and mounting hardware…");
         try {
           const rebuilt = await compileInBackground(hardware.files, imported.entry, units, progress, signal);
           const replacement = rebuilt.model || loadCompiled(physics, rebuilt.binary);
           candidate.delete();
           candidate = replacement;
           imported.files = rebuilt.imported.files;
-          imported.notice += " Attached " + hardware.count + " parts to matching shafts.";
+          if (hardware.count) imported.notice += " Attached " + hardware.count + " parts to matching shafts.";
+          if (fixtures.count) imported.notice += " Fixed " + fixtures.count + " fixtures and belt or chain visuals to their mounts.";
         } catch (error) {
           if (signal.aborted) throw error;
           imported.notice += " Automatic shaft attachment could not compile. Use Attach to shaft or parent.";

@@ -39,3 +39,40 @@ export function attachHardware(files, entry, source, target, position, quaternio
   for (const path of new Set([from.path, to.path])) next[path] = strToU8(writer.serializeToString(documents.get(path)));
   return next;
 }
+
+
+export function stabilizeIntakeFixtures(files, entry) {
+  const documents = modelDocuments(files, entry);
+  const jointsInUse = new Set();
+  for (const xml of documents.values()) {
+    for (const node of xml.querySelectorAll("[joint], [joint1], [joint2], [objtype=joint]")) {
+      for (const key of ["joint", "joint1", "joint2", "objname"]) jointsInUse.add(node.getAttribute(key));
+    }
+  }
+  const repaired = {...files};
+  const writer = new XMLSerializer();
+  let count = 0;
+  for (const [path, xml] of documents) {
+    let changed = false;
+    for (const body of xml.querySelectorAll("body[name]")) {
+      const name = body.getAttribute("name");
+      if (/loop_closure/i.test(name) ||
+          !/bearing_retention_plate|pivot_belt_guard|time_of_flight_sensor|(?:^|_)\d+(?:t|_links)__?.*?(?:_wide_belt|_chain)(?:_|$)/i.test(name)) continue;
+      const wrapper = body.parentElement;
+      const mate = wrapper.getAttribute("name") || "";
+      if (wrapper.tagName !== "body" || !/^(?:cylindrical|pin_slot)_\d+$/.test(mate)) continue;
+      const outer = wrapper.querySelectorAll(":scope > joint, :scope > freejoint");
+      const inner = body.querySelectorAll(":scope > joint, :scope > freejoint");
+      if (outer.length !== 1 || inner.length !== 1 ||
+          outer[0].getAttribute("name") !== mate || inner[0].getAttribute("name") !== mate + "_1" ||
+          jointsInUse.has(mate) || jointsInUse.has(mate + "_1") ||
+          wrapper.querySelectorAll(":scope > body").length !== 1 || wrapper.querySelector(":scope > geom, :scope > frame")) continue;
+      outer[0].remove();
+      inner[0].remove();
+      changed = true;
+      count++;
+    }
+    if (changed) repaired[path] = strToU8(writer.serializeToString(xml));
+  }
+  return {files:count ? repaired : files, count};
+}

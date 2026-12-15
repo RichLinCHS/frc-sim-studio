@@ -58,10 +58,10 @@ function repairLink(xml, name) {
   });
   return changed ? patched : null;
 }
-function emptyCylindricalLinks(xml) {
+function emptyMateLinks(xml) {
   const links = [];
   for (const match of xml.matchAll(/<link\b([^>]*?)\s*(\/>|>[\s\S]*?<\/link>)/g)) {
-    const name = /\bname=(["'])(cylindrical_\d+)\1/i.exec(match[1])?.[2];
+    const name = /\bname=(["'])((?:cylindrical|pin_slot)_\d+(?:_loop_closure)?)\1/i.exec(match[1])?.[2];
     if (name && !/<(?:inertial|visual|collision)\b/.test(match[2])) links.push(name);
   }
   return links;
@@ -80,6 +80,17 @@ export function compileUrdf(engine, files, entry, progress, drives = []) {
   };
   if (onshapeVisualOnly) prepareProxies();
   const estimatedLinks = new Set();
+  if (onshapeVisualOnly) {
+    let seeded = urdf;
+    for (const name of emptyMateLinks(urdf)) {
+      seeded = repairLink(seeded, name);
+      estimatedLinks.add(name);
+    }
+    if (estimatedLinks.size) {
+      working["source.urdf"] = strToU8(seeded);
+      progress("Estimating missing mate-link inertia in one batch…");
+    }
+  }
   let model;
   for (;;) {
     try {
@@ -94,7 +105,7 @@ export function compileUrdf(engine, files, entry, progress, drives = []) {
         if (repairedUrdf) {
           estimatedLinks.add(link);
           if (/^cylindrical_\d+$/i.test(link)) {
-            for (const similar of emptyCylindricalLinks(repairedUrdf)) {
+            for (const similar of emptyMateLinks(repairedUrdf)) {
               if (estimatedLinks.size >= 64 || estimatedLinks.has(similar)) continue;
               const next = repairLink(repairedUrdf, similar);
               if (next) {repairedUrdf = next; estimatedLinks.add(similar);}
