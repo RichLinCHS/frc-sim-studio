@@ -44,6 +44,7 @@ const rotation = new THREE.Matrix4();
 const raycaster = new THREE.Raycaster();
 const cursor = new THREE.Vector2();
 let beltDriver = null;
+const selectedParts = new Set();
 let selectedPart = null, selectMode = false, pointerStart = null;
 let needsRender = true;
 let foamMode = false, foamDrag = null, foamBody = -1;
@@ -364,7 +365,10 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false, compil
   setupFoamDrag();
   renderPhysicsSetup();
   if (!preserveCamera) setSelectionMode(false);
-  selectPart(previousPart);
+  if (preserveCamera) {
+    for (const name of selectedParts) if (partId(name) <= 0) selectedParts.delete(name);
+  }
+  selectPart(partId(previousPart) > 0 ? previousPart : [...selectedParts].at(-1));
   readings();
 }
 
@@ -1062,14 +1066,32 @@ byId("delete-part-form").onsubmit = async event => {
   }
 };
 
+function togglePart(name, shape = null) {
+  if (!selectedParts.has(name)) {
+    selectPart(name, shape);
+    return;
+  }
+  selectedParts.delete(name);
+  if (selectedPart === name) selectPart([...selectedParts].at(-1));
+  else selectPart(selectedPart, clickedShape);
+}
+
 function selectPart(name, shape = null, joint = null) {
+  if (name) selectedParts.add(name);
+  else selectedParts.clear();
   clickedShape = shape;
   needsRender = true;
   const id = partId(name);
   selectedPart = id > 0 ? name : null;
+  const selectedIds = new Set([...selectedParts].map(partId).filter(body => body > 0));
   for (const item of [...drawn, ...flexDrawn]) {
-    item.object.material.emissive.setHex(id > 0 && item.body === id ? (shape?.geom === item.i ? 0x3ddab7 : 0x148f71) : 0x000000);
+    const color = item.body === id ? (shape && shape.geom === item.i ? 0x3ddab7 : 0x148f71)
+      : selectedIds.has(item.body) ? 0x116954 : 0x000000;
+    item.object.material.emissive.setHex(color);
   }
+  const summary = byId("part-selection-summary");
+  summary.hidden = selectedIds.size < 2;
+  summary.textContent = selectedIds.size + " parts selected. Controls below apply to the active part.";
   const section = byId("part-selection");
   section.hidden = !selectedPart;
   if (!selectedPart) return;
@@ -1910,7 +1932,8 @@ function pickPart(event) {
     if (name) pickBeltEndpoint(name);
     return;
   }
-  if (!name || !Number.isInteger(picked.i)) { selectPart(name || null); return; }
+  if (!name) return;
+  if (selectedParts.has(name) || !Number.isInteger(picked.i)) { togglePart(name); return; }
   const {all} = partContacts(model, picked.body);
   const geomName = physics.mj_id2name(model, physics.mjtObj.mjOBJ_GEOM.value, picked.i);
   const i = picked.i, a = i * 6;
@@ -1930,7 +1953,7 @@ function pickPart(event) {
       Math.max(.0005, model.geom_aabb[a + 3 + j])) < .0001);
     return samePose && sameSize ? [proxyName] : [];
   });
-  selectPart(name, {body:name, name:geomName, index:all.indexOf(i), count:all.length,
+  togglePart(name, {body:name, name:geomName, index:all.indexOf(i), count:all.length,
     geom:i, proxy:proxies.length === 1 ? proxies[0] : null});
 }
 
