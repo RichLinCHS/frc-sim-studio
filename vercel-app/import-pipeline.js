@@ -5,7 +5,7 @@ import {insertImportedSolids} from "./solid-shapes.js";
 import {compileFloorModel, stageImportFloor} from "./import-floor.js";
 import {compileUrdf} from "./urdf-shell.js";
 
-export async function compileImport(engine, {files, entry, units, urdf, drives, addSolids}, progress) {
+export async function compileImport(engine, {files, entry, units, urdf, drives, addSolids, deferSolids}, progress) {
   let model;
   try {
     let imported;
@@ -22,7 +22,7 @@ export async function compileImport(engine, {files, entry, units, urdf, drives, 
       model = compile(engine, imported.files, imported.entry);
     }
     const floorAdded = !urdf && addSolids && stageImportFloor(imported, model);
-    const solidsAdded = (urdf || addSolids) && insertImportedSolids(engine, imported, model);
+    const solidsAdded = !deferSolids && (urdf || addSolids) && insertImportedSolids(engine, imported, model);
     if (floorAdded || solidsAdded) {
       progress("Building solid contacts for the assembly…");
       model.delete();

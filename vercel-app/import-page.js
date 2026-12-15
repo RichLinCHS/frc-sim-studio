@@ -100,17 +100,14 @@ function inspectModel(files, entry, loose) {
 }
 
 function importEstimate(files, chosen) {
-  const bytes = [...new Set(Object.values(files))].reduce((sum, file) => sum + file.byteLength, 0);
-  const category = chosen?.split(".").at(-1) || (Object.keys(files).some(name => /\.(step|stp|igs|iges)$/i.test(name)) ? "cad" : "mesh");
-  const mib = bytes / (1024 * 1024);
-  const key = "frc-import-time-v1:" + category + ":" + Math.ceil(Math.log2(Math.max(1, mib)));
+  const signature = JSON.stringify([chosen, Object.entries(files).sort().map(([name, file]) => [name, file.byteLength])]);
+  let hash = 2166136261;
+  for (let i = 0; i < signature.length; i++) hash = Math.imul(hash ^ signature.charCodeAt(i), 16777619);
+  const key = "frc-import-time-v2:" + (hash >>> 0).toString(16);
   let measured;
   try { measured = Number(localStorage.getItem(key)); } catch {}
-  const approximate = category === "cad" ? 8 + mib * 1.5 : category === "urdf" ? 5 + mib * 1.6 : 3 + mib * .7;
-  const seconds = measured > 0 ? measured : approximate;
   return {
-    seconds,
-    observed: measured > 0,
+    seconds: measured > 0 ? measured : null,
     record(duration) {
       try { localStorage.setItem(key, String(measured > 0 ? measured * .4 + duration * .6 : duration)); } catch {}
     },
@@ -294,10 +291,12 @@ export function mountImportPage({open, pause, ready}) {
     timerDisplay.hidden = false;
     const updateTime = () => {
       const elapsed = (performance.now() - started) / 1000;
-      const remaining = estimate.seconds - elapsed;
-      const label = estimate.observed ? "ETA" : "Rough ETA";
-      timerDisplay.textContent = "Elapsed " + readableTime(elapsed) + " · " +
-        (remaining > 0 ? label + " " + readableTime(remaining) : "Taking longer than estimated");
+      timerDisplay.textContent = "Elapsed " + readableTime(elapsed);
+      if (estimate.seconds !== null) {
+        const remaining = estimate.seconds - elapsed;
+        timerDisplay.textContent += remaining > 0 ? " · Approx. " + readableTime(remaining) + " remaining"
+          : " · Taking longer than the last import";
+      }
     };
     updateTime();
     const timer = setInterval(updateTime, 500);
