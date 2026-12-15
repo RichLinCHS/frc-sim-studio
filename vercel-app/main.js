@@ -242,7 +242,7 @@ function buildInputs() {
   for (const select of [ratioForm.elements.driver, ratioForm.elements.driven]) {
     select.replaceChildren(...joints.map(name => new Option(/^roller_[1-5]$/.test(name) ? "R" + name.at(-1) : name, name)));
   }
-  byId("pick-belt").disabled = joints.length < 2;
+  byId("pick-belt").disabled = byId("setup-powered-belt").disabled = joints.length < 2;
   if (joints.length > 1) ratioForm.elements.driven.selectedIndex = 1;
   byId("apply").disabled = joints.length < 2;
   byId("add-motor").disabled = !joints.length;
@@ -616,11 +616,13 @@ byId("save").onclick = () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
-async function applyTransmission(fields, dialog) {
-  const next = changeRatio(files, entry, fields.driver.value, fields.driven.value, fields.ratio.value, fields.reverse.checked);
+async function applyTransmission(fields, dialog, motor = false) {
+  let next = changeRatio(files, entry, fields.driver.value, fields.driven.value, fields.ratio.value, fields.reverse.checked);
+  if (motor) next = addKraken(next, entry, fields.driver.value, fields.motorName.value, Number(fields.motorRatio.value), 40);
   dialog?.close();
   if (await rebuildProject(next, "Applying the transmission ratio")) {
-    message("Ratio applied. Set the motor voltage and press Run.");
+    message(motor ? "Belt and Kraken added. Set the motor voltage and press Run."
+      : "Ratio applied. Set the motor voltage and press Run.");
   } else {
     dialog?.showModal();
   }
@@ -635,7 +637,14 @@ ratioForm.onsubmit = async event => {
 const transmissionDialog = byId("joint-transmission");
 const transmissionForm = byId("joint-transmission-form");
 
-function openJointTransmission(joint) {
+let settingUpBelt = false;
+byId("setup-powered-belt").onclick = () => openJointTransmission("", true);
+byId("power-selected-belt").onclick = () => openJointTransmission("", true);
+
+function openJointTransmission(joint, belt = false) {
+  settingUpBelt = belt;
+  byId("joint-transmission-title").textContent = belt ? "Set up powered belt" : "Add power transmission";
+  byId("belt-motor-setup").hidden = !belt;
   const fields = transmissionForm.elements;
   for (const role of ["driver", "driven"]) {
     const options = [...ratioForm.elements[role].options].map(option => option.cloneNode(true));
@@ -644,15 +653,21 @@ function openJointTransmission(joint) {
   fields.driver.value = joint;
   fields.driven.value = "";
   fields.ratio.value = ratioForm.elements.ratio.value || "1:1";
-  fields.reverse.checked = ratioForm.elements.reverse.checked;
+  fields.reverse.checked = belt ? false : ratioForm.elements.reverse.checked;
+  fields.addMotor.checked = false;
   byId("joint-transmission-error").textContent = "";
   transmissionForm.onchange();
   transmissionDialog.showModal();
 }
 
 transmissionForm.onchange = () => {
-  const {driver, driven} = transmissionForm.elements;
-  byId("save-joint-transmission").textContent = driver.value && driven.value ? "Add transmission" : "Save setup";
+  const {driver, driven, addMotor, motorName, motorRatio} = transmissionForm.elements;
+  const withMotor = settingUpBelt && addMotor.checked;
+  byId("belt-motor-fields").hidden = motorName.disabled = motorRatio.disabled = !withMotor;
+  const save = byId("save-joint-transmission");
+  const assigned = !!driver.value && !!driven.value;
+  save.disabled = settingUpBelt && !assigned;
+  save.textContent = settingUpBelt ? "Add belt drive" : assigned ? "Add transmission" : "Save setup";
 };
 byId("cancel-joint-transmission").onclick = () => transmissionDialog.close();
 transmissionForm.onsubmit = async event => {
@@ -660,7 +675,7 @@ transmissionForm.onsubmit = async event => {
   const fields = transmissionForm.elements;
   try {
     if (fields.driver.value && fields.driven.value) {
-      await applyTransmission(fields, transmissionDialog);
+      await applyTransmission(fields, transmissionDialog, settingUpBelt && fields.addMotor.checked);
       return;
     }
     for (const role of ["driver", "driven", "ratio"]) ratioForm.elements[role].value = fields[role].value;
@@ -721,7 +736,7 @@ function drivingHinge(name) {
 
 function buildTransmissionPicker() {
   const parts = new Map();
-  const drivetrain = /gear|pulley|sprocket|shaft|kraken|motor/i;
+  const drivetrain = /gear|pulley|sprocket|shaft|kraken|motor|belt/i;
   for (const {i, body} of drawn) {
     if (body <= 0) continue;
     const bodyName = physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, body);
@@ -736,7 +751,7 @@ function buildTransmissionPicker() {
   byId("motor-form").elements.source.replaceChildren(new Option("Choose a motor", ""),
     ...motorsFound.map(([name, label]) => new Option(label.replaceAll("_", " "), name)),
     new Option("Add a Kraken X60 without a CAD motor", "__new_kraken__"));
-  const stageParts = [...parts].filter(([name, label]) => /gear|pulley|sprocket/i.test(name + " " + label));
+  const stageParts = [...parts].filter(([name, label]) => /gear|pulley|sprocket|belt/i.test(name + " " + label));
   const stagePicker = byId("detected-stages");
   stagePicker.replaceChildren(new Option("Choose a transmission part", ""),
     ...stageParts.map(([name, label]) => new Option(label.replaceAll("_", " "), name)));
@@ -1070,6 +1085,11 @@ function selectPart(name, shape = null, joint = null) {
   byId("deformation-modulus").value = pendingDeformations.get(name) ?? (id === foamBody ? 42 : 160);
   byId("make-deformable").disabled = pendingDeformations.has(name);
   const hinge = joint || drivingHinge(name);
+  const powerBelt = byId("power-selected-belt");
+  const mesh = shape && model.geom_type[shape.geom] === 7
+    ? physics.mj_id2name(model, physics.mjtObj.mjOBJ_MESH.value, model.geom_dataid[shape.geom]) : "";
+  powerBelt.hidden = !/(?:^|[^a-z])belt(?:$|[^a-z])/i.test(name + " " + (mesh || ""));
+  powerBelt.disabled = byId("setup-powered-belt").disabled;
   byId("add-joint-transmission").disabled = !hinge;
   byId("add-joint-transmission").onclick = () => openJointTransmission(hinge);
   byId("part-drive-actions").hidden = !ratioForm.elements.driver.options.length;
