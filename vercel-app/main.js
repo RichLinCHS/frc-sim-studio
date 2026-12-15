@@ -11,6 +11,7 @@ import {addCollisionShapes, enableFloorContact} from "./collision-setup.js";
 import {deformableCylinders, makeDeformable} from "./deformable-parts.js";
 import {attachHardware} from "./attach-hardware.js";
 import {missingSolidShapes} from "./solid-shapes.js";
+import {designateGamePiece, importedPieceName} from "./game-piece.js";
 import "./style.css";
 
 const byId = id => document.getElementById(id);
@@ -217,6 +218,14 @@ function buildInputs() {
   }).join("\n") || "No transmission stages";
 }
 
+function jointAxisLabel(index) {
+  const axis = Array.from(model.jnt_axis.slice(index * 3, index * 3 + 3));
+  const dominant = axis.findIndex((value, i) => Math.abs(Math.abs(value) - 1) < 1e-5 &&
+    axis.every((other, j) => i === j || Math.abs(other) < 1e-5));
+  return dominant < 0 ? "Local " + axis.map(value => Number(value.toFixed(3))).join(" ") :
+    "Local " + (axis[dominant] < 0 ? "−" : "") + "XYZ"[dominant];
+}
+
 function buildJointMarkers() {
   jointMarkers = [];
   const layer = byId("joint-markers");
@@ -228,6 +237,7 @@ function buildJointMarkers() {
     const element = document.createElement("span");
     const roller = /^roller_([1-5])$/i.exec(name);
     element.textContent = roller ? "R" + roller[1] : name.replace(/^dof_/, "").replaceAll("_", " ");
+    if (model.jnt_type[index] === 3) element.textContent += " · Hinge · " + jointAxisLabel(index);
     element.title = name;
     layer.append(element);
     jointMarkers.push({index, element});
@@ -568,7 +578,10 @@ function buildTransmissionPicker() {
   const warning = byId("detected-loop-warning");
   warning.hidden = !hasLoopMarkers;
   warning.textContent = "The export contains loop-closure markers. Check those attachments before running. A marker alone does not restore its original mate.";
-  byId("detected-drive").hidden = !motorsFound.length && !stageParts.length && !hasLoopMarkers;
+  const shaftCount = rollerShafts().length;
+  byId("set-shaft-hinges").hidden = !shaftCount;
+  byId("set-shaft-hinges").textContent = "Set " + shaftCount + " roller shaft" + (shaftCount === 1 ? "" : "s") + " to Local Y hinges";
+  byId("detected-drive").hidden = !motorsFound.length && !stageParts.length && !hasLoopMarkers && !shaftCount;
   byId("detected-drive-summary").textContent = motorsFound.length + " motors and " + stageParts.length + " transmission parts detected";
   const picker = byId("transmission-part");
   picker.replaceChildren(new Option(parts.size ? "Choose drivetrain part" : "Select a part in the view", ""),
@@ -581,6 +594,47 @@ byId("transmission-part").onchange = event => {
   setSelectionMode(true);
   selectPart(name);
   byId("part-selection").scrollIntoView({block:"nearest"});
+};
+
+function rollerShafts() {
+  return [...editableParts.keys()].filter(name => {
+    if (!/^(?:cad_\d+_)?(?:wheel|roller)[_ -]+shaft(?:[_ -]|$)/i.test(name)) return false;
+    const id = partId(name);
+    return id > 0 && (!model.body_jntnum[id] ||
+      (model.body_jntnum[id] === 1 && partKind(id) === "hinge"));
+  });
+}
+
+byId("set-shaft-hinges").onclick = async () => {
+  try {
+    let next = files, changed = 0, skipped = 0;
+    for (const name of rollerShafts()) {
+      const id = partId(name);
+      const current = partKind(id);
+      const joint = model.body_jntadr[id];
+      if (current === "hinge" && jointAxisLabel(joint) === "Local Y") continue;
+      const bounds = localPartBounds(id);
+      if (bounds.isEmpty()) { skipped++; continue; }
+      const spans = bounds.getSize(new THREE.Vector3());
+      if (Math.max(spans.x, spans.z) > 1.5 * spans.y) { skipped++; continue; }
+      const pivot = current === "hinge" ? model.jnt_pos.slice(joint * 3, joint * 3 + 3) :
+        bounds.getCenter(new THREE.Vector3()).toArray();
+      const mass = Number(editableParts.get(name).body.querySelector(':scope > geom[type="box"][mass]')?.getAttribute("mass"));
+      next = setJoint(next, entry, name, current, "hinge", "0 1 0", Array.from(pivot).join(" "), mass);
+      changed++;
+    }
+    if (!changed) {
+      message(skipped ? "The detected shafts do not run along Local Y. Inspect their local axes in Set motion." : "No roller shaft axes need changing.");
+      return;
+    }
+    if (await rebuildProject(next, "Setting roller shaft hinges")) {
+      byId("show-joints").checked = true;
+      byId("show-joints").dispatchEvent(new Event("change"));
+      message("Set " + changed + " roller shaft joints to Local Y. " +
+        (skipped ? skipped + " shafts were skipped because their geometry does not run along Local Y. " : "") +
+        "Save the MuJoCo ZIP to keep them.");
+    }
+  } catch (error) { message(error.message || String(error), true); }
 };
 
 function selectPart(name) {
@@ -596,9 +650,11 @@ function selectPart(name) {
   const editable = Array.from(byId("cad-form").elements.part.options).some(option => option.value === name);
   byId("part-name").textContent = name.replace(/^cad_\d+_/, "").replaceAll("_", " ");
   byId("part-motion").textContent = partDescription(name);
+  if (partKind(id) === "hinge") byId("part-motion").textContent += " · " + jointAxisLabel(model.body_jntadr[id]);
   byId("part-actions").hidden = !editable;
   byId("collision-add").hidden = !editableParts.has(name);
   byId("mark-solid").hidden = !editableParts.has(name);
+  byId("use-as-piece").hidden = !editableParts.has(name) || id === foamBody || !["fixed", "free"].includes(partKind(id));
   byId("mark-solid").disabled = pendingCollisions.some(shape => shape.body === name && shape.markedSolid) ||
     partContacts(model, id).colliders.some(i =>
       physics.mj_id2name(model, physics.mjtObj.mjOBJ_GEOM.value, i)?.startsWith("frc_solid_"));
@@ -963,7 +1019,9 @@ function setPointerRay(event) {
 }
 
 function setupFoamDrag() {
-  const pieces = ["foam_piece", "game_piece", "example_foam_piece"].map(partId).filter(id => id > 0);
+  const xml = new DOMParser().parseFromString(strFromU8(files[entry]), "application/xml");
+  const marked = importedPieceName(xml);
+  const pieces = [marked, "foam_piece", "game_piece", "example_foam_piece"].map(partId).filter(id => id > 0);
   foamBody = pieces.find(id =>
     id > 0 && model.body_jntnum[id] > 0 && model.jnt_type[model.body_jntadr[id]] === 0) ?? -1;
   byId("drag-foam").hidden = foamBody < 0;
@@ -1193,6 +1251,30 @@ for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
     if (partDrag?.id === event.pointerId) releasePartDrag();
   });
 }
+
+byId("use-as-piece").onclick = async () => {
+  const name = selectedPart, id = partId(name);
+  if (id < 1) return;
+  try {
+    const bounds = localPartBounds(id);
+    if (bounds.isEmpty()) throw Error("The selected part needs visible geometry.");
+    const center = bounds.getCenter(new THREE.Vector3()).multiplyScalar(1000).toArray();
+    const dimensions = bounds.getSize(new THREE.Vector3()).multiplyScalar(1000).toArray();
+    const order = [0, 1, 2].sort((a,b) => dimensions[a] - dimensions[b]);
+    const cylinder = dimensions[order[0]] > 0 &&
+      dimensions[order[1]] / dimensions[order[0]] < 1.2 && dimensions[order[2]] > 1.5 * dimensions[order[1]];
+    const shape = {type:cylinder ? "cylinder" : "box", center, axis:order[2],
+      dimensions:(cylinder ? [dimensions[order[1]], dimensions[order[2]]] : dimensions).map(value => Math.max(1, value))};
+    const next = designateGamePiece(files, entry, name, {
+      position:Array.from(data.xpos.slice(id * 3, id * 3 + 3)),
+      rotation:Array.from(data.xquat.slice(id * 4, id * 4 + 4))
+    }, shape);
+    if (await rebuildProject(next, "Setting up the imported game piece")) {
+      setFoamMode(true);
+      message(name.replaceAll("_", " ") + " is now a movable game piece with solid contact.");
+    }
+  } catch (error) { message(error.message || String(error), true); }
+};
 
 function foamObjects() {
   return [...drawn, ...flexDrawn].filter(item => item.body === foamBody)
