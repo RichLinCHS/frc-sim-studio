@@ -12,7 +12,7 @@ import {deformableCylinders, makeDeformable} from "./deformable-parts.js";
 import {attachHardware} from "./attach-hardware.js";
 import {missingSolidShapes} from "./solid-shapes.js";
 import {designateGamePiece, importedPieceName} from "./game-piece.js";
-import {deletePart, reframeShaft} from "./part-edit.js";
+import {deleteClickedShape, deletePart, reframeShaft} from "./part-edit.js";
 import "./style.css";
 
 const byId = id => document.getElementById(id);
@@ -296,6 +296,7 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false, compil
   data = new physics.MjData(model);
   files = nextFiles;
   entry = nextEntry;
+  updateDeleteUndo();
   carry = 0;
   physics.mj_forward(model, data);
   makeObjects();
@@ -656,34 +657,64 @@ byId("set-shaft-hinges").onclick = async () => {
 };
 
 const deletePartDialog = byId("delete-part-dialog");
-let partToDelete = null;
-byId("delete-part").onclick = () => {
-  if (!selectedPart) return;
-  partToDelete = selectedPart;
-  byId("delete-part-description").textContent = "Remove " + selectedPart.replaceAll("_"," ") + " from this project.";
+let partToDelete = null, clickedShape = null, deletionUndo = null;
+function updateDeleteUndo() {
+  byId("undo-delete").hidden = !deletionUndo || files !== deletionUndo.after;
+}
+byId("undo-delete").onclick = async () => {
+  if (!deletionUndo || files !== deletionUndo.after) return;
+  try {
+    if (await rebuildProject(deletionUndo.before, "Restoring deleted geometry")) {
+      deletionUndo = null;
+      updateDeleteUndo();
+      message("Deletion undone.");
+    }
+  } catch (error) { message(error.message || String(error), true); }
+};
+byId("delete-shape").onclick = () => openDeleteDialog(true);
+byId("delete-part").onclick = () => openDeleteDialog(false);
+
+function openDeleteDialog(onlyShape) {
+  if (!selectedPart || (onlyShape && !clickedShape)) return;
+  partToDelete = {name:selectedPart, shape:onlyShape ? clickedShape : null};
+  const part = editableParts.get(selectedPart)?.body;
+  byId("delete-part-heading").textContent = onlyShape ? "Delete clicked shape?" : "Delete whole body?";
+  byId("delete-part-description").textContent = (onlyShape ? "Remove only the clicked shape from " : "Remove ") +
+    selectedPart.replaceAll("_"," ") + ".";
+  byId("delete-part-impact").textContent = onlyShape
+    ? "The parent body and its other shapes will stay in the model."
+    : "This removes " + (part?.querySelectorAll("body").length || 0)
+      + " child bodies and " + (part?.querySelectorAll("geom").length || 0)
+      + " shapes, plus any motors or constraints that reference them.";
   byId("delete-part-error").textContent = "";
   deletePartDialog.showModal();
-};
+}
 byId("cancel-delete-part").onclick = () => deletePartDialog.close();
 byId("delete-part-form").onsubmit = async event => {
   event.preventDefault();
   try {
-    const next = deletePart(files, entry, partToDelete);
+    const before = files;
+    const next = partToDelete.shape ? deleteClickedShape(files, entry, partToDelete.shape) :
+      deletePart(files, entry, partToDelete.name);
     deletePartDialog.close();
-    if (await rebuildProject(next, "Deleting selected part")) message("Part deleted. Save the MuJoCo ZIP to keep this edit.");
-    else deletePartDialog.showModal();
+    if (await rebuildProject(next, "Deleting selected geometry")) {
+      deletionUndo = {before, after:files};
+      updateDeleteUndo();
+      message((partToDelete.shape ? "Shape deleted." : "Part deleted.") + " Use Undo delete to restore it.");
+    } else deletePartDialog.showModal();
   } catch (error) {
     if (!deletePartDialog.open) deletePartDialog.showModal();
     byId("delete-part-error").textContent = error.message || String(error);
   }
 };
 
-function selectPart(name) {
+function selectPart(name, shape = null) {
+  clickedShape = shape;
   needsRender = true;
   const id = partId(name);
   selectedPart = id > 0 ? name : null;
   for (const item of [...drawn, ...flexDrawn]) {
-    item.object.material.emissive.setHex(id > 0 && item.body === id ? 0x148f71 : 0x000000);
+    item.object.material.emissive.setHex(id > 0 && item.body === id ? (shape?.geom === item.i ? 0x3ddab7 : 0x148f71) : 0x000000);
   }
   const section = byId("part-selection");
   section.hidden = !selectedPart;
@@ -696,6 +727,7 @@ function selectPart(name) {
   byId("collision-add").hidden = !editableParts.has(name);
   byId("mark-solid").hidden = !editableParts.has(name);
   byId("delete-part").hidden = !editableParts.has(name);
+  byId("delete-shape").hidden = !shape || !editableParts.has(name);
   const pieceButton = byId("use-as-piece");
   const pieceHint = byId("use-as-piece-hint");
   const reason = id === foamBody ? "This is already the game piece. Use Move game piece to position it."
@@ -728,6 +760,7 @@ byId("compliance-form").onsubmit = event => {
   if (!selectedPart || !profile) return;
   try {
     files = changeCompliance(physics, model, files, entry, partId(selectedPart), profile);
+    updateDeleteUndo();
     physics.mj_forward(model, data);
     needsRender = true;
     byId("compliance-status").textContent = "Applied. Use Save ZIP to keep this setting.";
@@ -1496,7 +1529,28 @@ function pickPart(event) {
   const picked = hits.map(hit => objects.find(item => item.object === hit.object))
     .find(item => item && item.body > 0 && item.type !== 0);
   const name = picked && physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, picked.body);
-  selectPart(name || null);
+  if (!name || !Number.isInteger(picked.i)) { selectPart(name || null); return; }
+  const {all} = partContacts(model, picked.body);
+  const geomName = physics.mj_id2name(model, physics.mjtObj.mjOBJ_GEOM.value, picked.i);
+  const i = picked.i, a = i * 6;
+  const q = model.geom_quat, r = i * 4;
+  const rotation = new THREE.Quaternion(q[r+1], q[r+2], q[r+3], q[r]);
+  const center = new THREE.Vector3().fromArray(model.geom_aabb, a).applyQuaternion(rotation)
+    .add(new THREE.Vector3().fromArray(model.geom_pos, i * 3));
+  const proxies = all.flatMap(id => {
+    if (id === i || model.geom_group[id] !== 3 || model.geom_type[id] !== 6) return [];
+    const proxyName = physics.mj_id2name(model, physics.mjtObj.mjOBJ_GEOM.value, id);
+    if (!proxyName?.startsWith("frc_solid_")) return [];
+    const p = id * 4;
+    const pose = new THREE.Quaternion(q[p+1], q[p+2], q[p+3], q[p]);
+    const samePose = 1 - Math.abs(rotation.dot(pose)) < 1e-6 &&
+      center.distanceTo(new THREE.Vector3().fromArray(model.geom_pos, id * 3)) < .0001;
+    const sameSize = [0, 1, 2].every(j => Math.abs(model.geom_size[id * 3 + j] -
+      Math.max(.0005, model.geom_aabb[a + 3 + j])) < .0001);
+    return samePose && sameSize ? [proxyName] : [];
+  });
+  selectPart(name, {body:name, name:geomName, index:all.indexOf(i), count:all.length,
+    geom:i, proxy:proxies.length === 1 ? proxies[0] : null});
 }
 
 function partKind(id) {
