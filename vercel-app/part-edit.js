@@ -108,3 +108,43 @@ export function deleteClickedShape(files, entry, selection) {
   proxy?.remove();
   return saveDocuments(files, documents, [path]);
 }
+
+export function detachClickedShape(files, entry, selection, pose) {
+  const documents = modelDocuments(files, entry);
+  const {body, path} = locateBody(documents, selection.body);
+  const geoms = [...body.querySelectorAll("geom")].filter(node => node.closest("body") === body);
+  const shape = (selection.name && geoms.find(node => node.getAttribute("name") === selection.name)) ||
+    (geoms.length === selection.count && !geoms[selection.index]?.hasAttribute("name") ? geoms[selection.index] : null);
+  if (!shape) throw Error("Could not match the clicked shape to editable geometry.");
+  if (geoms.length === 1 && !body.querySelector("body")) {
+    throw Error("This shape already has its own body. You can delete it directly.");
+  }
+  const proxy = selection.proxy && geoms.find(node => node.getAttribute("name") === selection.proxy);
+  const main = documents.get(entry);
+  const root = main.documentElement;
+  const world = root.querySelector(":scope > worldbody") || root.appendChild(main.createElement("worldbody"));
+  const names = new Set([...documents.values()].flatMap(xml =>
+    [...xml.querySelectorAll("body[name]")].map(node => node.getAttribute("name"))));
+  const label = (shape.getAttribute("name") || shape.getAttribute("mesh") || shape.getAttribute("type") || "shape")
+    .replace(/[^a-z0-9_]/gi, "_");
+  let name = "detached_" + label, index = 2;
+  while (names.has(name)) name = "detached_" + label + "_" + index++;
+  const detached = world.appendChild(main.createElement("body"));
+  detached.setAttribute("name", name);
+  detached.setAttribute("pos", pose.pos.join(" "));
+  detached.setAttribute("quat", pose.quat.join(" "));
+  const classOwner = body.closest("body[childclass], frame[childclass]");
+  if (classOwner) detached.setAttribute("childclass", classOwner.getAttribute("childclass"));
+  for (const geom of [shape, proxy].filter(Boolean)) {
+    const frames = [];
+    for (let parent = geom.parentElement; parent !== body; parent = parent.parentElement) {
+      if (parent.tagName !== "frame") throw Error("The clicked shape uses a structure the app cannot detach.");
+      frames.unshift(parent);
+    }
+    let target = detached;
+    for (const frame of frames) target = target.appendChild(main.importNode(frame, false));
+    target.appendChild(main.importNode(geom, true));
+    geom.remove();
+  }
+  return {name, files:saveDocuments(files, documents, new Set([path, entry]))};
+}

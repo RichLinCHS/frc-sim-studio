@@ -12,7 +12,7 @@ import {deformableCylinders, makeDeformable} from "./deformable-parts.js";
 import {attachHardware} from "./attach-hardware.js";
 import {missingSolidShapes} from "./solid-shapes.js";
 import {designateGamePiece, importedPieceName} from "./game-piece.js";
-import {deleteClickedShape, deletePart, reframeShaft} from "./part-edit.js";
+import {deleteClickedShape, deletePart, detachClickedShape, reframeShaft} from "./part-edit.js";
 import "./style.css";
 
 const byId = id => document.getElementById(id);
@@ -672,6 +672,20 @@ byId("undo-delete").onclick = async () => {
   } catch (error) { message(error.message || String(error), true); }
 };
 byId("delete-shape").onclick = () => openDeleteDialog(true);
+byId("detach-shape").onclick = async () => {
+  if (!clickedShape || !selectedPart) return;
+  try {
+    const id = partId(clickedShape.body);
+    const next = detachClickedShape(files, entry, clickedShape, {
+      pos: data.xpos.slice(id * 3, id * 3 + 3),
+      quat: data.xquat.slice(id * 4, id * 4 + 4)
+    });
+    if (await rebuildProject(next.files, "Detaching clicked shape")) {
+      selectPart(next.name);
+      message("Shape detached into its own fixed body. You can now delete that body or change its motion.");
+    }
+  } catch (error) { message(error.message || String(error), true); }
+};
 byId("delete-part").onclick = () => openDeleteDialog(false);
 
 function openDeleteDialog(onlyShape) {
@@ -728,6 +742,7 @@ function selectPart(name, shape = null) {
   byId("mark-solid").hidden = !editableParts.has(name);
   byId("delete-part").hidden = !editableParts.has(name);
   byId("delete-shape").hidden = !shape || !editableParts.has(name);
+  byId("detach-shape").hidden = byId("delete-shape").hidden;
   const pieceButton = byId("use-as-piece");
   const pieceHint = byId("use-as-piece-hint");
   const reason = id === foamBody ? "This is already the game piece. Use Move game piece to position it."
