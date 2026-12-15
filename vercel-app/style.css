@@ -68,3 +68,5 @@ dialog::backdrop{background:#080c15bf}.section-head{display:flex;justify-content
 
 #detected-drive{margin:.5rem 0}#detected-stages{display:block;width:100%;min-width:0;margin:.3rem 0}#detected-motors{padding-left:1.2rem}#detected-motors button{max-width:100%;overflow-wrap:anywhere}
 #deformation-form[hidden]{display:none}
+
+#piece-positioning[hidden]{display:none}

@@ -964,6 +964,7 @@ function setupFoamDrag() {
 function setFoamMode(enabled) {
   if (enabled && selectMode) setSelectionMode(false);
   foamMode = enabled;
+  byId("piece-positioning").hidden = !enabled;
   foamDrag = null;
   const button = byId("drag-foam");
   button.textContent = enabled ? "Done moving piece" : "Move game piece";
@@ -1090,23 +1091,68 @@ byId("drag-foam").onclick = () => {
   setFoamMode(!foamMode);
   if (foamMode) {
     pause();
-    message("Drag the game piece along the floor. Press Run to resume.");
+    message("Choose a drag direction or rotate the game piece. Press Run to resume.");
   } else message("");
 };
+
+function foamObjects() {
+  return [...drawn, ...flexDrawn].filter(item => item.body === foamBody)
+    .map(item => item.object);
+}
+
+function foamMinimumHeight(q) {
+  const ground = groundedPlane();
+  if (ground < 0) return -Infinity;
+  world.updateMatrixWorld(true);
+  const bounds = new THREE.Box3();
+  for (const object of foamObjects()) bounds.expandByObject(object, true);
+  return bounds.isEmpty() ? -Infinity : data.qpos[q + 2] + data.geom_xpos[ground * 3 + 2] - bounds.min.z;
+}
+
+function rotateFoam(direction) {
+  if (!foamMode || foamBody < 0) return;
+  const joint = model.body_jntadr[foamBody], q = model.jnt_qposadr[joint];
+  const axis = new THREE.Vector3().setComponent(Number(byId("piece-rotate-axis").value), 1);
+  const current = new THREE.Quaternion(data.qpos[q+4], data.qpos[q+5], data.qpos[q+6], data.qpos[q+3]);
+  const change = new THREE.Quaternion().setFromAxisAngle(axis, direction * Math.PI / 12);
+  current.premultiply(change).normalize();
+  data.qpos.set([current.w, current.x, current.y, current.z], q + 3);
+  const dof = model.jnt_dofadr[joint];
+  data.qvel.fill(0, dof, dof + 6);
+  physics.mj_forward(model, data);
+  syncPose();
+  const minimum = foamMinimumHeight(q);
+  if (data.qpos[q + 2] < minimum) {
+    data.qpos[q + 2] = minimum;
+    physics.mj_forward(model, data);
+    syncPose();
+  }
+}
+
+byId("piece-rotate-left").onclick = () => rotateFoam(-1);
+byId("piece-rotate-right").onclick = () => rotateFoam(1);
 
 function startFoamDrag(event) {
   if (!foamMode || foamBody < 0 || foamDrag || (event.pointerType === "mouse" && event.button !== 0)) return;
   setPointerRay(event);
-  const objects = [...drawn, ...flexDrawn].filter(item => item.body === foamBody).map(item => item.object);
+  const objects = foamObjects();
   if (!raycaster.intersectObjects(objects, false).length) return;
   pause();
   const j = model.body_jntadr[foamBody];
   const q = model.jnt_qposadr[j];
-  dragPlane.setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 0, 1),
-    new THREE.Vector3(data.qpos[q], data.qpos[q + 1], data.qpos[q + 2]));
+  const lift = byId("piece-drag-mode").value === "lift";
+  const normal = new THREE.Vector3(0, 0, 1);
+  if (lift) {
+    camera.getWorldDirection(normal);
+    normal.z = 0;
+    if (normal.lengthSq() < .01) normal.set(0, 1, 0);
+    normal.normalize();
+  }
+  dragPlane.setFromNormalAndCoplanarPoint(normal, new THREE.Vector3(data.qpos[q], data.qpos[q+1], data.qpos[q+2]));
   if (!raycaster.ray.intersectPlane(dragPlane, dragPoint)) return;
   foamDrag = {id: event.pointerId, q, dof: model.jnt_dofadr[j],
-    x: data.qpos[q] - dragPoint.x, y: data.qpos[q + 1] - dragPoint.y};
+    lift, minZ: lift ? foamMinimumHeight(q) : -Infinity,
+    x: data.qpos[q] - dragPoint.x, y: data.qpos[q + 1] - dragPoint.y, z: data.qpos[q + 2] - dragPoint.z};
   viewport.setPointerCapture(event.pointerId);
 }
 
@@ -1115,8 +1161,12 @@ viewport.addEventListener("pointermove", event => {
   if (!foamDrag || foamDrag.id !== event.pointerId) return;
   setPointerRay(event);
   if (!raycaster.ray.intersectPlane(dragPlane, dragPoint)) return;
-  data.qpos[foamDrag.q] = dragPoint.x + foamDrag.x;
-  data.qpos[foamDrag.q + 1] = dragPoint.y + foamDrag.y;
+  if (foamDrag.lift) {
+    data.qpos[foamDrag.q + 2] = Math.max(foamDrag.minZ, dragPoint.z + foamDrag.z);
+  } else {
+    data.qpos[foamDrag.q] = dragPoint.x + foamDrag.x;
+    data.qpos[foamDrag.q + 1] = dragPoint.y + foamDrag.y;
+  }
   data.qvel.fill(0, foamDrag.dof, foamDrag.dof + 6);
   physics.mj_forward(model, data);
   syncPose();

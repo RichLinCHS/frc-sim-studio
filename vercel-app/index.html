@@ -2,7 +2,12 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>FRC Sim Studio</title></head>
 <body><header><strong>FRC Sim Studio</strong><div><button id="starter">Starter model</button><button id="open-project">Import files</button><button id="save">Save MuJoCo ZIP</button></div></header>
 <main id="studio-page"><h1 id="title">Single roller</h1><div class="layout"><section class="panel view">
-<div id="canvas"><div id="joint-markers" hidden></div></div><div class="transport"><button id="run" class="primary">Run</button><button id="reset">Reset</button><button id="pick-parts" type="button" aria-pressed="false">Select parts</button><label class="joint-toggle"><input id="show-joints" type="checkbox"> Joint labels</label><label class="joint-toggle"><input id="solid-view" type="checkbox"> Solid view</label><button id="add-foam" type="button" hidden>Add foam roller</button><button id="drag-foam" type="button" hidden aria-pressed="false">Move game piece</button><span id="time">0.00 s</span></div></section>
+<div id="canvas"><div id="joint-markers" hidden></div></div><div class="transport"><button id="run" class="primary">Run</button><button id="reset">Reset</button><button id="pick-parts" type="button" aria-pressed="false">Select parts</button><label class="joint-toggle"><input id="show-joints" type="checkbox"> Joint labels</label><label class="joint-toggle"><input id="solid-view" type="checkbox"> Solid view</label><button id="add-foam" type="button" hidden>Add foam roller</button><button id="drag-foam" type="button" hidden aria-pressed="false">Move game piece</button><span id="time">0.00 s</span></div>
+<div id="piece-positioning" class="transport" hidden aria-label="Game piece positioning">
+<label for="piece-drag-mode">Drag</label><select id="piece-drag-mode"><option value="floor">Along floor</option><option value="lift">Up or down</option></select>
+<label for="piece-rotate-axis">Rotate around</label><select id="piece-rotate-axis"><option value="2">World Z</option><option value="0">World X</option><option value="1">World Y</option></select>
+<button id="piece-rotate-left" type="button">−15°</button><button id="piece-rotate-right" type="button">+15°</button>
+</div></section>
 <aside class="panel">
 <section id="physics-setup" aria-label="Physics setup"><h2>Physics setup</h2>
 <p id="setup-summary"></p>
