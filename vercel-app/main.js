@@ -608,9 +608,17 @@ function buildTransmissionPicker() {
   byId("detected-drive").hidden = !motorsFound.length && !stageParts.length && !hasLoopMarkers && !shaftCount;
   byId("detected-drive-summary").textContent = motorsFound.length + " motors and " + stageParts.length + " transmission parts detected";
   const picker = byId("transmission-part");
-  picker.replaceChildren(new Option(parts.size ? "Choose drivetrain part" : "Select a part in the view", ""),
-    ...[...parts].sort((a, b) => a[1].localeCompare(b[1])).map(([name, label]) =>
-      new Option(label.replaceAll("_", " "), name)));
+  const choices = new Map(parts);
+  for (let i = 0; i < model.njnt; i++) {
+    if (model.jnt_type[i] !== 3) continue;
+    const name = physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, model.jnt_bodyid[i]);
+    if (name && !choices.has(name)) choices.set(name, name);
+  }
+  const options = [...choices].sort((a, b) => a[1].localeCompare(b[1])).map(([name, label]) => {
+    const hinge = drivingHinge(name);
+    return new Option(label.replaceAll("_", " ") + (hinge ? " · " + hinge : ""), name);
+  });
+  picker.replaceChildren(new Option("Choose a part or select it in the view", ""), ...options);
 }
 byId("transmission-part").onchange = event => {
   const name = event.target.value;
