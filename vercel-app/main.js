@@ -43,6 +43,8 @@ const cursor = new THREE.Vector2();
 let selectedPart = null, selectMode = false, pointerStart = null;
 let needsRender = true;
 let foamMode = false, foamDrag = null, foamBody = -1;
+let partDragMode = false, partDrag = null;
+const partDragPlane = new THREE.Plane();
 const dragPlane = new THREE.Plane();
 const dragPoint = new THREE.Vector3();
 
@@ -264,6 +266,7 @@ function pause() {
 function openProject(nextFiles, nextEntry, label, preserveCamera = false, compiledModel = null) {
   const previousPart = preserveCamera ? selectedPart : null;
   const candidate = compiledModel || compile(physics, nextFiles, nextEntry);
+  setPartDragMode(false);
   pause();
   if (model) {
     data.delete();
@@ -326,7 +329,10 @@ function animate(now) {
   if (byId("studio-page").hidden) return;
   if (model && running) {
     carry += elapsed;
-    for (let n = 0; carry >= timestep && n < 80; n++, carry -= timestep) physics.mj_step(model, data);
+    for (let n = 0; carry >= timestep && n < 80; n++, carry -= timestep) {
+      if (partDrag) applyPartDragForce();
+      physics.mj_step(model, data);
+    }
     syncPose();
   }
   if (running) readings();
@@ -346,12 +352,14 @@ byId("starter").onclick = () => { if (physics) starterModel(); };
 byId("run").onclick = () => {
   if (!model) return;
   if (foamMode) setFoamMode(false);
+  if (running) releasePartDrag();
   running = !running;
   byId("run").textContent = running ? "Pause" : "Run";
 };
 byId("reset").onclick = () => {
   if (!model) return;
   pause();
+  releasePartDrag();
   physics.mj_resetData(model, data);
   physics.mj_forward(model, data);
   for (const item of motors) item.slider.value = 0;
@@ -402,7 +410,7 @@ function importInWorker(payload, progress, signal) {
   });
 }
 
-async function compileInBackground(files, entry, units, progress, signal) {
+async function compileInBackground(files, entry, units, progress, signal, addSolids = false) {
   const urdf = !!entry && /\.urdf$/i.test(entry);
   const prepared = urdf ? prepareUrdf(files, entry) : files;
   const drives = [];
@@ -418,7 +426,7 @@ async function compileInBackground(files, entry, units, progress, signal) {
       }
     }
   }
-  const payload = {files: prepared, entry, units, urdf, drives};
+  const payload = {files: prepared, entry, units, urdf, drives, addSolids};
   try {
     return await importInWorker(payload, progress, signal);
   } catch (error) {
@@ -435,7 +443,7 @@ mountImportPage({
   ready: () => !!physics,
   pause,
   async open(files, entry, units, label, progress, signal) {
-    const {imported, binary, model: compiled} = await compileInBackground(files, entry, units, progress, signal);
+    const {imported, binary, model: compiled} = await compileInBackground(files, entry, units, progress, signal, true);
     progress("Drawing the model…");
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     if (signal.aborted) {
@@ -935,6 +943,7 @@ plateForm.onsubmit = event => {
 };
 
 function setSelectionMode(enabled) {
+  if (enabled && partDragMode) setPartDragMode(false);
   if (enabled && foamMode) setFoamMode(false);
   selectMode = enabled;
   pointerStart = null;
@@ -963,6 +972,7 @@ function setupFoamDrag() {
 }
 
 function setFoamMode(enabled) {
+  if (enabled && partDragMode) setPartDragMode(false);
   if (enabled && selectMode) setSelectionMode(false);
   foamMode = enabled;
   byId("piece-positioning").hidden = !enabled;
@@ -1106,6 +1116,83 @@ byId("drag-foam").onclick = () => {
     message("Choose a drag direction or rotate the game piece. Press Run to resume.");
   } else message("");
 };
+
+function releasePartDrag() {
+  if (!partDrag) return;
+  const offset = partDrag.body * 6;
+  data.xfrc_applied.set(partDrag.previousForce, offset);
+  partDrag = null;
+}
+
+function setPartDragMode(enabled) {
+  releasePartDrag();
+  if (enabled && selectMode) setSelectionMode(false);
+  if (enabled && foamMode) setFoamMode(false);
+  partDragMode = enabled;
+  const button = byId("drag-parts");
+  button.setAttribute("aria-pressed", String(enabled));
+  button.textContent = enabled ? "Done dragging parts" : "Drag parts";
+  if (orbit) orbit.enabled = !enabled && !selectMode && !foamMode;
+}
+
+byId("drag-parts").onclick = () => {
+  if (!model) return;
+  setPartDragMode(!partDragMode);
+  message(partDragMode ? "Pull a movable part. It follows its joints and collisions." : "");
+};
+
+function applyPartDragForce() {
+  const {body, offset, target, previousForce} = partDrag;
+  const matrix = data.xmat;
+  const i = body * 9;
+  const {x, y, z} = offset;
+  const point = new THREE.Vector3().fromArray(data.xpos, body * 3).add(new THREE.Vector3(
+    matrix[i]*x + matrix[i+1]*y + matrix[i+2]*z,
+    matrix[i+3]*x + matrix[i+4]*y + matrix[i+5]*z,
+    matrix[i+6]*x + matrix[i+7]*y + matrix[i+8]*z));
+  const delta = target.clone().sub(point);
+  const velocity = partDrag.lastPoint ? point.clone().sub(partDrag.lastPoint).divideScalar(timestep) : new THREE.Vector3();
+  partDrag.lastPoint = point.clone();
+  const force = delta.multiplyScalar(350).addScaledVector(velocity, -16).clampLength(0, 65);
+  const arm = point.sub(new THREE.Vector3().fromArray(data.xipos, body * 3));
+  const torque = arm.cross(force);
+  const wrench = [...force.toArray(), ...torque.toArray()];
+  data.xfrc_applied.set(wrench.map((value, j) => previousForce[j] + value), body * 6);
+}
+
+viewport.addEventListener("pointerdown", event => {
+  if (!partDragMode || partDrag || event.button !== 0) return;
+  setPointerRay(event);
+  const bodies = new Map([...drawn, ...flexDrawn].map(item => [item.object, item.body]));
+  const hit = raycaster.intersectObjects(drawGroup.children, false).find(item => bodies.get(item.object) > 0);
+  if (!hit) return;
+  const body = bodies.get(hit.object);
+  let moving = body;
+  while (moving && !model.body_jntnum[moving]) moving = model.body_parentid[moving];
+  if (!moving) {
+    message("This part is fixed to the world. Change its joint in Set motion to move it.");
+    return;
+  }
+  const q = data.xquat, start = body * 4;
+  const inverse = new THREE.Quaternion(q[start+1], q[start+2], q[start+3], q[start]).invert();
+  const offset = hit.point.clone().sub(new THREE.Vector3().fromArray(data.xpos, body * 3)).applyQuaternion(inverse);
+  partDragPlane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), hit.point);
+  partDrag = {id:event.pointerId, body, offset, target:hit.point.clone(),
+    previousForce:data.xfrc_applied.slice(body * 6, body * 6 + 6)};
+  viewport.setPointerCapture(event.pointerId);
+  running = true;
+  byId("run").textContent = "Pause";
+});
+viewport.addEventListener("pointermove", event => {
+  if (!partDrag || partDrag.id !== event.pointerId) return;
+  setPointerRay(event);
+  raycaster.ray.intersectPlane(partDragPlane, partDrag.target);
+});
+for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  viewport.addEventListener(type, event => {
+    if (partDrag?.id === event.pointerId) releasePartDrag();
+  });
+}
 
 function foamObjects() {
   return [...drawn, ...flexDrawn].filter(item => item.body === foamBody)
