@@ -6,6 +6,12 @@
 <aside class="panel">
 <section id="physics-setup" aria-label="Physics setup"><h2>Physics setup</h2>
 <p id="setup-summary"></p>
+<details id="detected-drive" hidden><summary id="detected-drive-summary"></summary>
+<ul id="detected-motors"></ul>
+<label for="detected-stages">Detected transmission parts</label>
+<select id="detected-stages"></select>
+<p id="detected-loop-warning" hidden></p>
+</details>
 <ul id="setup-next" aria-label="Setup remaining" hidden></ul>
 <ul id="pending-collisions" hidden></ul>
 <button id="add-floor" type="button">Add floor</button> <button id="apply-collisions" type="button" hidden>Build queued changes</button>

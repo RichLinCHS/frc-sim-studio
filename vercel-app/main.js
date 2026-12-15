@@ -498,6 +498,39 @@ function buildTransmissionPicker() {
     const label = [bodyName, geomName, meshName].find(value => drivetrain.test(value || ""));
     if (label && bodyName) parts.set(bodyName, label);
   }
+  const motorsFound = [...parts].filter(([name, label]) =>
+    /kraken.*(?:x60|motor)|brushless.motor/i.test(name + " " + label) && !/coupler|mount|bracket/i.test(name));
+  const stageParts = [...parts].filter(([name, label]) => /gear|pulley|sprocket/i.test(name + " " + label));
+  const stagePicker = byId("detected-stages");
+  stagePicker.replaceChildren(new Option("Choose a transmission part", ""),
+    ...stageParts.map(([name, label]) => new Option(label.replaceAll("_", " "), name)));
+  stagePicker.disabled = !stageParts.length;
+  stagePicker.onchange = () => {
+    if (!stagePicker.value) return;
+    setSelectionMode(true);
+    selectPart(stagePicker.value);
+    byId("part-selection").scrollIntoView({block:"nearest"});
+  };
+  byId("detected-motors").replaceChildren(...motorsFound.map(([name, label]) => {
+    const row = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    const assigned = physics.mj_name2id(model, physics.mjtObj.mjOBJ_ACTUATOR.value, selectedMotorName(name)) >= 0;
+    button.textContent = (assigned ? "Select " : "Set up ") + label.replaceAll("_", " ");
+    button.onclick = () => {
+      setSelectionMode(true);
+      selectPart(name);
+      if (!assigned) openMotorForm(null, name);
+    };
+    row.append(button);
+    return row;
+  }));
+  const hasLoopMarkers = [...editableParts.keys()].some(name => /loop_closure/i.test(name));
+  const warning = byId("detected-loop-warning");
+  warning.hidden = !hasLoopMarkers;
+  warning.textContent = "The export contains loop-closure markers. Check those attachments before running. A marker alone does not restore its original mate.";
+  byId("detected-drive").hidden = !motorsFound.length && !stageParts.length && !hasLoopMarkers;
+  byId("detected-drive-summary").textContent = motorsFound.length + " motors and " + stageParts.length + " transmission parts detected";
   const picker = byId("transmission-part");
   picker.replaceChildren(new Option(parts.size ? "Choose drivetrain part" : "Select a part in the view", ""),
     ...[...parts].sort((a, b) => a[1].localeCompare(b[1])).map(([name, label]) =>

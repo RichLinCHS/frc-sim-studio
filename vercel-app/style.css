@@ -65,3 +65,5 @@ dialog::backdrop{background:#080c15bf}.section-head{display:flex;justify-content
 #part-drive-actions p{margin:.35rem 0;overflow-wrap:anywhere}
 #part-drive-actions button{margin:.15rem 0}
 #transmission-part{display:block;width:100%;min-width:0;margin:.35rem 0 .55rem}
+
+#detected-drive{margin:.5rem 0}#detected-stages{display:block;width:100%;min-width:0;margin:.3rem 0}#detected-motors{padding-left:1.2rem}#detected-motors button{max-width:100%;overflow-wrap:anywhere}
