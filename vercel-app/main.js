@@ -1110,10 +1110,15 @@ function partKind(id) {
 
 function updateMotionFields() {
   const e = byId("cad-form").elements;
+  byId("motion-axis-presets").hidden = !["hinge", "slide"].includes(e.kind.value);
   for (const input of [e.axis, e.pivot]) {
     input.disabled = !["hinge", "slide"].includes(e.kind.value);
     input.closest("label").hidden = input.disabled;
   }
+}
+
+for (const button of byId("motion-axis-presets").querySelectorAll("button[data-axis]")) {
+  button.onclick = () => { byId("cad-form").elements.axis.value = button.dataset.axis; };
 }
 
 function fillPartForm() {

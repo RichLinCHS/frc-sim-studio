@@ -66,7 +66,7 @@
 <h2>Set part motion</h2>
 <label>Part<select name="part" required></select></label>
 <label>Motion<select name="kind"><option value="hinge">Rotate (hinge)</option><option value="slide">Slide</option><option value="free">Free fall</option><option value="fixed">Fixed</option></select></label>
-<label>Local axis X Y Z<input name="axis" value="1 0 0" required></label>
+<div id="motion-axis-presets" role="group" aria-label="Local motion axis"><button type="button" data-axis="1 0 0">Local X</button> <button type="button" data-axis="0 1 0">Local Y</button> <button type="button" data-axis="0 0 1">Local Z</button></div><label>Custom local axis X Y Z<input name="axis" value="1 0 0" required></label>
 <label>Local pivot in meters<input name="pivot" value="0 0 0" required></label>
 <label>Mass (kg)<input name="mass" type="number" min=".001" step="any" value="1" required></label>
 <p id="cad-error" role="alert"></p><div><button id="cancel-cad" type="button">Cancel</button> <button class="primary">Apply</button></div>
