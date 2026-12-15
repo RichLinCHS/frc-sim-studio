@@ -180,10 +180,31 @@ function buildInputs() {
     slider.step = ".1";
     slider.min = model.actuator_ctrllimited[i] ? model.actuator_ctrlrange[2*i] : -12;
     slider.max = model.actuator_ctrllimited[i] ? model.actuator_ctrlrange[2*i+1] : 12;
-    slider.value = data.ctrl[i];
-    slider.oninput = () => { data.ctrl[i] = Number(slider.value); readings(); };
+    const reversible = isKrakenMotor(name) && Number(slider.min) < 0 && Number(slider.max) > 0;
+    let reversed = reversible && data.ctrl[i] < 0;
+    if (reversible) slider.min = 0;
+    slider.value = reversible ? Math.abs(data.ctrl[i]) : data.ctrl[i];
+    const updateControl = () => {
+      data.ctrl[i] = (reversed ? -1 : 1) * Number(slider.value);
+      readings();
+    };
+    slider.oninput = updateControl;
     const reading = document.createElement("small");
-    card.append(label, slider, reading);
+    card.append(label, slider);
+    if (reversible) {
+      const reverse = document.createElement("button");
+      reverse.type = "button";
+      reverse.textContent = "Reverse direction";
+      reverse.setAttribute("aria-label", "Reverse direction for " + name.replaceAll("_", " "));
+      reverse.setAttribute("aria-pressed", String(reversed));
+      reverse.onclick = () => {
+        reversed = !reversed;
+        reverse.setAttribute("aria-pressed", String(reversed));
+        updateControl();
+      };
+      card.append(reverse);
+    }
+    card.append(reading);
     if (name !== "Foam_push_N" && name !== "emsc" && !name.startsWith("Drive ")) {
       const rename = document.createElement("button");
       rename.type = "button";
@@ -201,7 +222,7 @@ function buildInputs() {
       card.append(rename);
     }
     byId("controls").append(card);
-    return {name, setting, reading, slider};
+    return {name, setting, reading, slider, reversible};
   });
   editableParts = jointEditParts(files, entry);
   const partNames = [];
@@ -345,13 +366,18 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false, compil
   readings();
 }
 
+function isKrakenMotor(name) {
+  return /Kraken/i.test(name) || [...actuatorAliases].some(([original, current]) =>
+    current === name && /Kraken/i.test(original));
+}
+
 function readings() {
   byId("time").textContent = data.time.toFixed(2) + " s";
   for (const [i, item] of motors.entries()) {
     const isFoam = item.name === "Foam_push_N";
-    const isKraken = /Kraken/i.test(item.name) || [...actuatorAliases].some(([original, current]) => current === item.name && /Kraken/i.test(original));
+    const isKraken = isKrakenMotor(item.name);
     const force = data.actuator_force[i];
-    item.setting.textContent = Number(data.ctrl[i]).toFixed(1) + (isFoam ? " N" : isKraken ? " V" : "");
+    item.setting.textContent = (item.reversible ? Math.abs(data.ctrl[i]) : Number(data.ctrl[i])).toFixed(1) + (isFoam ? " N" : isKraken ? " V" : "");
     item.reading.textContent = isFoam ? force.toFixed(2) + " N applied" : force.toFixed(3) + " N·m actuator effort · "
       + Math.round(data.actuator_velocity[i] * 60 / (2 * Math.PI)) + " RPM"
       + (isKraken ? " · " + (force / KT).toFixed(1) + " A est." : "");
@@ -732,8 +758,11 @@ function prepareShaftHardware(sourceFiles, sourceEntry, model) {
   try {
     physics.mj_kinematics(model, pose);
     for (const name of parts.keys()) {
-      if (!/(?:^|[^a-z])(?:wheel|pulley|sprocket|gear)(?:$|[^a-z])/i.test(name) ||
-          /shaft|axle|bearing|mount|motor|guard|plate|spacer|housing|gearbox|belt|chain/i.test(name)) continue;
+      const drivePart = /(?:^|[^a-z])(?:wheel|pulley|sprocket|gear|hub|coupler|collar)(?:$|[^a-z])/i.test(name);
+      const keyedSpacer = /spacer/i.test(name) && /hex|keyed|spline/i.test(name);
+      if ((!drivePart && !keyedSpacer) ||
+          /shaft|axle|bearing|mount|motor|guard|housing|gearbox|belt|chain/i.test(name) ||
+          (/plate/i.test(name) && !/sprocket|gear/i.test(name))) continue;
       const id = bodyId(name);
       if (id <= 0 || model.body_jntnum[id]) continue;
       const currentRoot = model.body_weldid[id];
