@@ -456,14 +456,36 @@ mountImportPage({
   pause,
   async open(files, entry, units, label, progress, signal) {
     const {imported, binary, model: compiled} = await compileInBackground(files, entry, units, progress, signal, true);
-    progress("Drawing the model…");
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    if (signal.aborted) {
-      compiled?.delete();
+    let candidate = compiled || loadCompiled(physics, binary);
+    try {
+      if (!entry || /\.urdf$/i.test(entry)) {
+        const shafts = prepareShaftHinges(imported.files, imported.entry, candidate);
+        if (shafts.changed) {
+          progress("Setting up " + shafts.changed + " shaft hinges along Local Y…");
+          try {
+            const rebuilt = await compileInBackground(shafts.files, imported.entry, units, progress, signal);
+            const replacement = rebuilt.model || loadCompiled(physics, rebuilt.binary);
+            candidate.delete();
+            candidate = replacement;
+            imported.files = rebuilt.imported.files;
+            imported.notice += " Set " + shafts.changed + " shaft hinges to Local Y.";
+          } catch (error) {
+            if (signal.aborted) throw error;
+            imported.notice += " Shaft setup could not compile. Imported the original joints instead.";
+          }
+        }
+        if (shafts.skipped) imported.notice += " " + shafts.skipped + " shaft bodies need manual joint setup.";
+      }
+      progress("Drawing the model…");
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       signal.throwIfAborted();
+      const opening = candidate;
+      candidate = null;
+      openProject(imported.files, imported.entry, label, false, opening);
+      message(imported.notice);
+    } finally {
+      candidate?.delete();
     }
-    openProject(imported.files, imported.entry, label, false, compiled || loadCompiled(physics, binary));
-    message(imported.notice);
   },
 });
 byId("save").onclick = () => {
@@ -598,39 +620,62 @@ byId("transmission-part").onchange = event => {
   byId("part-selection").scrollIntoView({block:"nearest"});
 };
 
-function rollerShafts() {
-  return [...editableParts.keys()].filter(name => {
-    if (!/^(?:cad_\d+_)?(?:wheel|roller)[_ -]+shaft(?:[_ -]|$)/i.test(name)) return false;
-    const id = partId(name);
+function shaftNames(model, parts, rollersOnly = false) {
+  return [...parts.keys()].filter(name => {
+    const matches = rollersOnly ? /^(?:cad_\d+_)?(?:wheel|roller)[_ -]+shaft(?:[_ -]|$)/i.test(name) :
+      /(?:^|[_ -])(?:shaft|axle)(?:$|[_ -])/i.test(name) && !/(?:screw|bolt|nut|mount|spacer|coupler|collar|bearing|support|retainer|loop_closure)/i.test(name);
+    if (!matches) return false;
+    const id = physics.mj_name2id(model, physics.mjtObj.mjOBJ_BODY.value, name);
     return id > 0 && (!model.body_jntnum[id] ||
-      (model.body_jntnum[id] === 1 && partKind(id) === "hinge"));
+      (model.body_jntnum[id] === 1 && model.jnt_type[model.body_jntadr[id]] === 3));
   });
 }
 
-byId("set-shaft-hinges").onclick = async () => {
-  try {
-    let next = files, changed = 0, skipped = 0;
-    for (const name of rollerShafts()) {
-      const id = partId(name);
-      const current = partKind(id);
-      const joint = model.body_jntadr[id];
-      if (current === "hinge" && jointAxisLabel(joint) === "Local Y") continue;
-      const bounds = localPartBounds(id);
-      if (bounds.isEmpty()) { skipped++; continue; }
-      const spans = bounds.getSize(new THREE.Vector3());
-      const oldAxis = current === "hinge" ?
-        new THREE.Vector3().fromArray(model.jnt_axis, joint * 3) : new THREE.Vector3(0, 1, 0);
-      const axis = current === "hinge" ? oldAxis :
-        new THREE.Vector3().setComponent(spans.x > spans.y && spans.x > spans.z ? 0 : spans.z > spans.y ? 2 : 1, 1);
-      const rotate = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis.normalize());
-      const inverse = rotate.clone().invert();
-      const vector = current === "hinge" ? new THREE.Vector3().fromArray(model.jnt_pos, joint * 3) :
-        bounds.getCenter(new THREE.Vector3());
-      const pivot = vector.applyQuaternion(inverse).toArray();
+function rollerShafts() {
+  return shaftNames(model, editableParts, true);
+}
+
+function shaftBounds(model, body) {
+  const bounds = new THREE.Box3();
+  for (let i = 0; i < model.ngeom; i++) {
+    const group = model.geom_group[i];
+    if (model.geom_bodyid[i] !== body || group === 3 || group === 4 || model.geom_type[i] === 0) continue;
+    const a = i * 6, q = i * 4;
+    const center = new THREE.Vector3().fromArray(model.geom_aabb, a);
+    const half = new THREE.Vector3().fromArray(model.geom_aabb, a + 3);
+    const rotation = new THREE.Quaternion(model.geom_quat[q+1], model.geom_quat[q+2], model.geom_quat[q+3], model.geom_quat[q]);
+    const transform = new THREE.Matrix4().makeRotationFromQuaternion(rotation)
+      .setPosition(new THREE.Vector3().fromArray(model.geom_pos, i * 3));
+    bounds.union(new THREE.Box3(center.clone().sub(half), center.add(half)).applyMatrix4(transform));
+  }
+  return bounds;
+}
+
+function prepareShaftHinges(sourceFiles, sourceEntry, model, rollersOnly = false) {
+  const parts = jointEditParts(sourceFiles, sourceEntry);
+  let next = sourceFiles, changed = 0, skipped = 0;
+  for (const name of shaftNames(model, parts, rollersOnly)) {
+    const id = physics.mj_name2id(model, physics.mjtObj.mjOBJ_BODY.value, name);
+    const current = model.body_jntnum[id] ? "hinge" : "fixed";
+    const joint = model.body_jntadr[id];
+    const axis = current === "hinge" ? new THREE.Vector3().fromArray(model.jnt_axis, joint * 3) : new THREE.Vector3();
+    if (current === "hinge" && axis.distanceToSquared(new THREE.Vector3(0, 1, 0)) < 1e-10) continue;
+    const bounds = shaftBounds(model, id);
+    if (bounds.isEmpty() || (current === "fixed" && model.body_mass[id] <= 0)) { skipped++; continue; }
+    const spans = bounds.getSize(new THREE.Vector3());
+    if (current === "fixed") axis.setComponent(spans.x > spans.y && spans.x > spans.z ? 0 : spans.z > spans.y ? 2 : 1, 1);
+    const rotate = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis.normalize());
+    const inverse = rotate.clone().invert();
+    const vector = current === "hinge" ? new THREE.Vector3().fromArray(model.jnt_pos, joint * 3) :
+      bounds.getCenter(new THREE.Vector3());
+    const pivot = vector.applyQuaternion(inverse).toArray();
+    const mass = Number(parts.get(name).body.querySelector(':scope > geom[type="box"][mass]')?.getAttribute("mass"));
+    try {
+      let revised = next;
       if (Math.abs(rotate.w) < .999999) {
         const quaternion = (array, offset) => new THREE.Quaternion(array[offset+1], array[offset+2], array[offset+3], array[offset]);
         const tuple = q => [q.w, q.x, q.y, q.z];
-        next = reframeShaft(next, entry, name, {
+        revised = reframeShaft(revised, sourceEntry, name, {
           bodyQuaternion: tuple(quaternion(model.body_quat, id * 4).multiply(rotate)),
           inverseQuaternion: tuple(inverse),
           inertiaPosition: new THREE.Vector3().fromArray(model.body_ipos, id * 3).applyQuaternion(inverse).toArray(),
@@ -638,19 +683,27 @@ byId("set-shaft-hinges").onclick = async () => {
           inertiaQuaternion: tuple(inverse.clone().multiply(quaternion(model.body_iquat, id * 4)))
         });
       }
-      const mass = Number(editableParts.get(name).body.querySelector(':scope > geom[type="box"][mass]')?.getAttribute("mass"));
-      next = setJoint(next, entry, name, current, "hinge", "0 1 0", Array.from(pivot).join(" "), mass);
+      next = setJoint(revised, sourceEntry, name, current, "hinge", "0 1 0", pivot.join(" "), mass);
       changed++;
+    } catch {
+      skipped++;
     }
-    if (!changed) {
-      message(skipped ? "No editable shaft geometry was found to fit a hinge." : "No roller shaft axes need changing.");
+  }
+  return {files:next, changed, skipped};
+}
+
+byId("set-shaft-hinges").onclick = async () => {
+  try {
+    const result = prepareShaftHinges(files, entry, model, true);
+    if (!result.changed) {
+      message(result.skipped ? "Some shafts could not be safely reframed." : "No roller shaft axes need changing.");
       return;
     }
-    if (await rebuildProject(next, "Setting roller shaft hinges")) {
+    if (await rebuildProject(result.files, "Setting roller shaft hinges")) {
       byId("show-joints").checked = true;
       byId("show-joints").dispatchEvent(new Event("change"));
-      message("Set " + changed + " roller shaft joints to Local Y. " +
-        (skipped ? skipped + " shafts had no visible geometry to fit. " : "") +
+      message("Set " + result.changed + " roller shaft joints to Local Y. " +
+        (result.skipped ? result.skipped + " shafts could not be safely reframed. " : "") +
         "Save the MuJoCo ZIP to keep them.");
     }
   } catch (error) { message(error.message || String(error), true); }
