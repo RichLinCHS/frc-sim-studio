@@ -79,7 +79,9 @@ export function changeRatio(files, entry, driver, driven, ratio, reverse) {
 }
 
 export function addKraken(files, entry, shaft, name, reduction, currentLimit) {
-  if (!shaft || !/^[A-Za-z][A-Za-z0-9_]*$/.test(name)) throw Error("Choose a shaft and enter a motor name.");
+  name = name.trim().replace(/\s+/g, "_");
+  if (!shaft) throw Error("Choose a powered joint.");
+  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(name)) throw Error("Start the motor name with a letter. Use letters, numbers, spaces, or underscores.");
   if (!Number.isFinite(reduction) || reduction <= 0 || !Number.isFinite(currentLimit) ||
       currentLimit <= 0 || currentLimit > 366) throw Error("Enter a positive reduction and a current limit up to 366 A.");
   const xml = new DOMParser().parseFromString(strFromU8(files[entry]), "application/xml");

@@ -1,3 +1,4 @@
+import {compileImport} from "./import-pipeline.js";
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {strFromU8, strToU8} from "fflate";
@@ -180,7 +181,8 @@ function buildInputs() {
     slider.step = ".1";
     slider.min = model.actuator_ctrllimited[i] ? model.actuator_ctrlrange[2*i] : -12;
     slider.max = model.actuator_ctrllimited[i] ? model.actuator_ctrlrange[2*i+1] : 12;
-    const reversible = isKrakenMotor(name) && Number(slider.min) < 0 && Number(slider.max) > 0;
+    const kraken = isKrakenMotor(name, i);
+    const reversible = kraken && Number(slider.min) < 0 && Number(slider.max) > 0;
     let reversed = reversible && data.ctrl[i] < 0;
     if (reversible) slider.min = 0;
     slider.value = reversible ? Math.abs(data.ctrl[i]) : data.ctrl[i];
@@ -222,7 +224,7 @@ function buildInputs() {
       card.append(rename);
     }
     byId("controls").append(card);
-    return {name, setting, reading, slider, reversible};
+    return {name, setting, reading, slider, reversible, kraken};
   });
   editableParts = jointEditParts(files, entry);
   const partNames = [];
@@ -366,16 +368,22 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false, compil
   readings();
 }
 
-function isKrakenMotor(name) {
-  return /Kraken/i.test(name) || [...actuatorAliases].some(([original, current]) =>
-    current === name && /Kraken/i.test(original));
+function isKrakenMotor(name, index) {
+  if (/Kraken/i.test(name) || [...actuatorAliases].some(([original, current]) =>
+    current === name && /Kraken/i.test(original))) return true;
+  const gain = model.actuator_gainprm[index * 10];
+  const bias = model.actuator_biasprm[index * 10 + 2];
+  const expectedGain = 7.09 / 12;
+  const expectedBias = -expectedGain * (12 - 24 / 366) / (200 * Math.PI);
+  return Math.abs(gain - expectedGain) < .0001 && Math.abs(bias - expectedBias) < .0001;
+
 }
 
 function readings() {
   byId("time").textContent = data.time.toFixed(2) + " s";
   for (const [i, item] of motors.entries()) {
     const isFoam = item.name === "Foam_push_N";
-    const isKraken = isKrakenMotor(item.name);
+    const isKraken = item.kraken;
     const force = data.actuator_force[i];
     item.setting.textContent = (item.reversible ? Math.abs(data.ctrl[i]) : Number(data.ctrl[i])).toFixed(1) + (isFoam ? " N" : isKraken ? " V" : "");
     item.reading.textContent = isFoam ? force.toFixed(2) + " N applied" : force.toFixed(3) + " N·m actuator effort · "
@@ -392,9 +400,19 @@ function animate(now) {
   if (byId("studio-page").hidden) return;
   if (model && running) {
     carry += elapsed;
+    const force = Number(byId("piece-force").value);
+    const axis = Number(byId("piece-force-axis").value);
+    const index = foamBody * 6 + Math.abs(axis) - 1;
     for (let n = 0; carry >= timestep && n < 80; n++, carry -= timestep) {
       if (partDrag) applyPartDragForce();
-      physics.mj_step(model, data);
+      if (foamBody >= 0 && force) {
+        const applied = data.xfrc_applied[index];
+        data.xfrc_applied[index] = applied + Math.sign(axis) * force;
+        try { physics.mj_step(model, data); }
+        finally { data.xfrc_applied[index] = applied; }
+      } else {
+        physics.mj_step(model, data);
+      }
     }
     syncPose();
   }
@@ -426,6 +444,8 @@ byId("reset").onclick = () => {
   physics.mj_resetData(model, data);
   physics.mj_forward(model, data);
   for (const item of motors) item.slider.value = 0;
+  byId("piece-force").value = 0;
+  byId("piece-force").oninput({target:byId("piece-force")});
   carry = 0;
   syncPose();
   readings();
@@ -496,7 +516,6 @@ async function compileInBackground(files, entry, units, progress, signal, addSol
     if (!error.importWorkerStartup) throw error;
   }
   progress("Background import is unavailable. Importing in this tab. The page may pause while MuJoCo compiles.");
-  const {compileImport} = await import("./import-pipeline.js");
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   signal.throwIfAborted();
   return compileImport(physics, {...payload, files: {...prepared}}, () => {});
@@ -1357,10 +1376,16 @@ function setupFoamDrag() {
   const pieces = [marked, "foam_piece", "game_piece", "example_foam_piece"].map(partId).filter(id => id > 0);
   foamBody = pieces.find(id =>
     id > 0 && model.body_jntnum[id] > 0 && model.jnt_type[model.body_jntadr[id]] === 0) ?? -1;
-  byId("drag-foam").hidden = foamBody < 0;
+  byId("drag-foam").hidden = byId("piece-force-controls").hidden = foamBody < 0;
+  byId("piece-force").value = 0;
+  byId("piece-force-value").value = "0 N";
   byId("add-foam").hidden = pieces.length > 0;
   setFoamMode(false);
 }
+
+byId("piece-force").oninput = event => {
+  byId("piece-force-value").value = event.target.value + " N";
+};
 
 function setFoamMode(enabled) {
   if (enabled && partDragMode) setPartDragMode(false);
@@ -1743,7 +1768,7 @@ viewport.addEventListener("pointermove", event => {
   const delta = target.sub(start);
   const distance = delta.length();
   if (distance < 1e-6) return;
-  const steps = Math.min(24, Math.ceil(distance / .005));
+  const steps = Math.min(4, Math.ceil(distance / .005));
   delta.multiplyScalar(Math.min(.005, distance / steps) / distance);
   let accepted = start.clone();
   const candidate = new THREE.Vector3();
@@ -1752,11 +1777,11 @@ viewport.addEventListener("pointermove", event => {
   for (let i = 0; i < steps; i++) {
     candidate.copy(accepted).add(delta);
     data.qpos.set(candidate.toArray(), q);
-    physics.mj_forward(model, data);
+    physics.mj_fwdPosition(model, data);
     if (foamBlocked(baseline)) {
       data.qpos.set(accepted.toArray(), q);
       message("Solid contact blocks the game piece here. Try a different direction.");
-      physics.mj_forward(model, data);
+      physics.mj_fwdPosition(model, data);
       break;
     }
     accepted.copy(candidate);

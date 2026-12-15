@@ -71,3 +71,4 @@ dialog::backdrop{background:#080c15bf}.section-head{display:flex;justify-content
 #deformation-form[hidden]{display:none}
 
 #piece-positioning[hidden]{display:none}
+.control button[aria-pressed=true]{border-color:var(--mint);color:var(--mint)}
