@@ -615,13 +615,61 @@ byId("save").onclick = () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
+async function applyTransmission(fields, dialog) {
+  const next = changeRatio(files, entry, fields.driver.value, fields.driven.value, fields.ratio.value, fields.reverse.checked);
+  dialog?.close();
+  if (await rebuildProject(next, "Applying the transmission ratio")) {
+    message("Ratio applied. Set the motor voltage and press Run.");
+  } else {
+    dialog?.showModal();
+  }
+}
+
 ratioForm.onsubmit = async event => {
   event.preventDefault();
+  try { await applyTransmission(ratioForm.elements); }
+  catch (error) { message(String(error), true); }
+};
+
+const transmissionDialog = byId("joint-transmission");
+const transmissionForm = byId("joint-transmission-form");
+
+function openJointTransmission(joint) {
+  const fields = transmissionForm.elements;
+  for (const role of ["driver", "driven"]) {
+    const options = [...ratioForm.elements[role].options].map(option => option.cloneNode(true));
+    fields[role].replaceChildren(new Option("Unassigned", ""), ...options);
+  }
+  fields.driver.value = joint;
+  fields.driven.value = "";
+  fields.ratio.value = ratioForm.elements.ratio.value || "1:1";
+  fields.reverse.checked = ratioForm.elements.reverse.checked;
+  byId("joint-transmission-error").textContent = "";
+  transmissionForm.onchange();
+  transmissionDialog.showModal();
+}
+
+transmissionForm.onchange = () => {
+  const {driver, driven} = transmissionForm.elements;
+  byId("save-joint-transmission").textContent = driver.value && driven.value ? "Add transmission" : "Save setup";
+};
+byId("cancel-joint-transmission").onclick = () => transmissionDialog.close();
+transmissionForm.onsubmit = async event => {
+  event.preventDefault();
+  const fields = transmissionForm.elements;
   try {
-    const e = ratioForm.elements;
-    const next = changeRatio(files, entry, e.driver.value, e.driven.value, e.ratio.value, e.reverse.checked);
-    if (await rebuildProject(next, "Applying the transmission ratio")) message("Ratio applied. Set the motor voltage and press Run.");
-  } catch (error) { message(String(error), true); }
+    if (fields.driver.value && fields.driven.value) {
+      await applyTransmission(fields, transmissionDialog);
+      return;
+    }
+    for (const role of ["driver", "driven", "ratio"]) ratioForm.elements[role].value = fields[role].value;
+    ratioForm.elements.reverse.checked = fields.reverse.checked;
+    transmissionDialog.close();
+    message("Transmission choices kept in the form. Assign both joints to apply a ratio.");
+  } catch (error) {
+    if (!transmissionDialog.open) transmissionDialog.showModal();
+    byId("joint-transmission-error").textContent = error.message || String(error);
+  }
 };
 
 function partId(name) {
@@ -747,7 +795,12 @@ byId("transmission-part").onchange = event => {
 function shaftNames(model, parts, rollersOnly = false) {
   const shaft = /(?:^|[^a-z])(?:shaft|axle)(?:$|[^a-z])/i;
   const hardware = /screw|bolt|nut|mount|spacer|coupler|collar|bearing|support|retainer|loop_closure/i;
-  const isShaft = name => shaft.test(name || "") && !hardware.test(name || "");
+  const isShaft = name => {
+    const words = (name || "").replace(/([a-z])([A-Z])/g, "$1 $2");
+    const motorOutput = /(?:motor|kraken)[_ -]*(?:output|spindle)(?:$|[^a-z])/i.test(words);
+    return (shaft.test(words) || motorOutput) && !hardware.test(words) &&
+      !/housing|stator|motor_case|gearbox_case/i.test(words);
+  };
   const meshHints = new Map();
   if (!rollersOnly) for (let i = 0; i < model.ngeom; i++) {
     const id = model.geom_bodyid[i], group = model.geom_group[i];
@@ -1016,13 +1069,8 @@ function selectPart(name, shape = null, joint = null) {
   byId("deformation-modulus").value = pendingDeformations.get(name) ?? (id === foamBody ? 42 : 160);
   byId("make-deformable").disabled = pendingDeformations.has(name);
   const hinge = joint || drivingHinge(name);
-  byId("add-joint-transmission").disabled = !hinge || byId("apply").disabled;
-  byId("add-joint-transmission").onclick = () => {
-    ratioForm.elements.driver.value = hinge;
-    ratioForm.elements.driven.selectedIndex = -1;
-    ratioForm.elements.driven.focus();
-    message(hinge + " set as driver. Choose the driven joint and enter a ratio.");
-  };
+  byId("add-joint-transmission").disabled = !hinge;
+  byId("add-joint-transmission").onclick = () => openJointTransmission(hinge);
   byId("part-drive-actions").hidden = !ratioForm.elements.driver.options.length;
   byId("attach-hardware").hidden = !editableParts.has(name) || model.body_jntnum[id] !== 0;
   byId("part-drive-joint").textContent = hinge ? "Drive joint · " + hinge : "Choose an output hinge when adding a motor.";
