@@ -231,7 +231,8 @@ export function setJoint(files, entry, name, current, kind, axis, pivot, mass) {
     if (joint !== existing) {
       existing?.remove();
       body.prepend(joint);
-      joint.setAttribute("damping", ".02");
+      joint.setAttribute("damping", ".0001");
+      joint.setAttribute("frictionloss", ".02");
     }
     if (current !== kind) {
       for (const attr of ["range", "ref", "springref", "actuatorfrcrange", "actuatorfrclimited"]) joint.removeAttribute(attr);

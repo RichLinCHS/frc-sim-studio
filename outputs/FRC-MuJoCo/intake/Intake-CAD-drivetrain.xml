@@ -140,7 +140,7 @@
     <body name="fixed_side_assemblies" pos="0 0 0.046603852">
       <body name="deploying_intake" pos="0 0 0">
         <body name="roller_1" pos="-0.41122598 -0.059610412 0.35583171">
-          <joint name="roller_1" type="hinge" axis="1 0 0" damping=".004" armature=".00008" />
+          <joint name="roller_1" type="hinge" axis="1 0 0" frictionloss=".05" armature=".00008" />
           <geom type="cylinder" size="0.007 0.39211248" quat=".707106781 0 .707106781 0" mass=".20" rgba="0 0 0 0" contype="0" conaffinity="0" />
           <geom type="cylinder" pos="0.21335998 1.1641532e-08 -0.00011500716" size="0.0508 0.012699999" quat=".707106781 0 .707106781 0" mass=".055" rgba="0 0 0 0" contype="2" conaffinity="0" friction="1 .01 .001" name="wheel_1_1" />
           <geom type="cylinder" pos="0.035559976 1.1641532e-08 -0.00011500716" size="0.0508 0.012700006" quat=".707106781 0 .707106781 0" mass=".055" rgba="0 0 0 0" contype="2" conaffinity="0" friction="1 .01 .001" name="wheel_1_2" />
@@ -154,7 +154,7 @@
           <geom name="cad_48_24t_custom_htd_5mm_pulley__0_3" type="mesh" mesh="24t_custom_htd_5mm_pulley__0_375__wide____0_5__hex_bore___c47a6f047a553ac84384b8a3494fda69" pos="0.36353748 1.2e-08 2.9e-07" quat="0 -0.707107 0.707107 0" rgba=".27 .32 .40 1" contype="0" conaffinity="0" density="0" />
         </body>
         <body name="roller_2" pos="-0.41122598 -0.15920222 0.29832977">
-          <joint name="roller_2" type="hinge" axis="1 0 0" damping=".004" armature=".00008" />
+          <joint name="roller_2" type="hinge" axis="1 0 0" frictionloss=".05" armature=".00008" />
           <geom type="cylinder" size="0.007 0.39211248" quat=".707106781 0 .707106781 0" mass=".20" rgba="0 0 0 0" contype="0" conaffinity="0" />
           <geom type="cylinder" pos="-0.1422527 1.8626451e-08 -0.00011500716" size="0.050799999 0.012699991" quat=".707106781 0 .707106781 0" mass=".055" rgba="0 0 0 0" contype="2" conaffinity="0" friction="1 .01 .001" name="wheel_2_1" />
           <geom type="cylinder" pos="0.035547281 1.8626451e-08 -0.00011500716" size="0.050799999 0.012700006" quat=".707106781 0 .707106781 0" mass=".055" rgba="0 0 0 0" contype="2" conaffinity="0" friction="1 .01 .001" name="wheel_2_2" />
@@ -169,7 +169,7 @@
           <geom name="cad_333_24t_custom_htd_5mm_pulley__0_3" type="mesh" mesh="24t_custom_htd_5mm_pulley__0_375__wide____0_5__hex_bore" pos="0.36352478 2.2e-07 2.3e-07" quat="0.5 -0.5 -0.5 -0.5" rgba=".27 .32 .40 1" contype="0" conaffinity="0" density="0" />
         </body>
         <body name="roller_3" pos="-0.41122598 -0.28026927 0.22802494">
-          <joint name="roller_3" type="hinge" axis="1 0 0" damping=".004" armature=".00008" />
+          <joint name="roller_3" type="hinge" axis="1 0 0" frictionloss=".05" armature=".00008" />
           <geom type="cylinder" size="0.007 0.39211248" quat=".707106781 0 .707106781 0" mass=".20" rgba="0 0 0 0" contype="0" conaffinity="0" />
           <geom type="cylinder" pos="0.2136415 7.4505806e-09 -0.00011499971" size="0.050800003 0.012699999" quat=".707106781 0 .707106781 0" mass=".055" rgba="0 0 0 0" contype="2" conaffinity="0" friction="1 .01 .001" name="wheel_3_1" />
           <geom type="cylinder" pos="-0.29364725 7.4505806e-09 -0.00011499971" size="0.050800003 0.012699991" quat=".707106781 0 .707106781 0" mass=".055" rgba="0 0 0 0" contype="2" conaffinity="0" friction="1 .01 .001" name="wheel_3_2" />
@@ -184,7 +184,7 @@
           <geom name="cad_67_24t_custom_htd_5mm_pulley__0_3" type="mesh" mesh="24t_custom_htd_5mm_pulley__0_375__wide____0_5__hex_bore___45070fad7b4e269438f6c2a11640ef06" pos="-0.37463702 2.7e-07 6e-08" quat="0.707107 0 0 0.707107" rgba=".27 .32 .40 1" contype="0" conaffinity="0" density="0" />
         </body>
         <body name="roller_4" pos="-0.41122598 -0.35072368 0.13713394">
-          <joint name="roller_4" type="hinge" axis="1 0 0" damping=".004" armature=".00008" />
+          <joint name="roller_4" type="hinge" axis="1 0 0" frictionloss=".05" armature=".00008" />
           <geom type="cylinder" size="0.007 0.39211248" quat=".707106781 0 .707106781 0" mass=".20" rgba="0 0 0 0" contype="0" conaffinity="0" />
           <geom type="cylinder" pos="-0.29367482 -0.00011500716 7.4505806e-09" size="0.050800003 0.012700021" quat=".707106781 0 .707106781 0" mass=".055" rgba="0 0 0 0" contype="2" conaffinity="0" friction="1 .01 .001" name="wheel_4_1" />
           <geom type="cylinder" pos="0.21335998 0 -0.00011500716" size="0.050799996 0.012699999" quat=".707106781 0 .707106781 0" mass=".055" rgba="0 0 0 0" contype="2" conaffinity="0" friction="1 .01 .001" name="wheel_4_2" />
@@ -199,7 +199,7 @@
           <geom name="cad_91_30t_steel_spur_gear__20_dp__1_" type="mesh" mesh="30t_steel_spur_gear__20_dp__1_2__hex_bore___configuration_copy_of_28t_steel0" pos="-0.37467502 -0.00022432 6e-08" quat="0.707107 0 0 -0.707107" rgba=".66 .72 .78 1" contype="0" conaffinity="0" density="0" />
         </body>
         <body name="roller_5" pos="-0.41122598 -0.21735042 -0.015240006">
-          <joint name="roller_5" type="hinge" axis="1 0 0" damping=".004" armature=".00008" />
+          <joint name="roller_5" type="hinge" axis="1 0 0" frictionloss=".05" armature=".00008" />
           <geom type="cylinder" size="0.007 0.39211248" quat=".707106781 0 .707106781 0" mass=".20" rgba="0 0 0 0" contype="0" conaffinity="0" />
           <geom type="cylinder" pos="-0.2985008 -1.47596e-05 0.00022331625" size="0.026365317 0.012699991" quat=".707106781 0 .707106781 0" mass=".055" rgba="0 0 0 0" contype="2" conaffinity="0" friction="1 .01 .001" name="wheel_5_1" />
           <geom type="cylinder" pos="-0.16515081 -1.47596e-05 0.00022331625" size="0.026365317 0.012700021" quat=".707106781 0 .707106781 0" mass=".055" rgba="0 0 0 0" contype="2" conaffinity="0" friction="1 .01 .001" name="wheel_5_2" />
@@ -217,7 +217,7 @@
           <geom name="cad_59_24t_custom_htd_5mm_pulley__0_3" type="mesh" mesh="24t_custom_htd_5mm_pulley__0_375__wide____0_5__hex_bore___c47a6f047a553ac84384b8a3494fda69" pos="-0.35882602 -1.458e-05 0.000223306" quat="0 -0.707107 0.707107 0" rgba=".27 .32 .40 1" contype="0" conaffinity="0" density="0" />
         </body>
         <inertial pos="-.411 -.14 .16" mass="7" diaginertia=".15 .46 .52" />
-        <joint name="CAD_deployment_pivot" type="hinge" pos="-0.020701 0.0015875 0.1556004" axis="1 7.19477919e-16 1.4835794e-15" range="-2.09439510239 0" damping="1.3" armature=".04" />
+        <joint name="CAD_deployment_pivot" type="hinge" pos="-0.020701 0.0015875 0.1556004" axis="1 7.19477919e-16 1.4835794e-15" range="-2.09439510239 0" damping=".051" frictionloss="1" armature=".04" />
         <geom name="cad_1_0_196__id_custom_pla_spacer__0" type="mesh" mesh="0_196__id_custom_pla_spacer__0_75__od__4_25__l___f2b0f4186ff5a18f08e251d12198c17d" pos="-0.055626 -0.21735 -0.01524" quat="0.5 0.5 -0.5 -0.5" rgba=".72 .76 .82 1" contype="0" conaffinity="0" density="0" />
         <geom name="cad_2_0_196__id_custom_pla_spacer__0" type="mesh" mesh="0_196__id_custom_pla_spacer__0_75__od__6__l___062b86de30f3ec76e236d98070f9f2ba" pos="-0.388084 -0.280269 0.228025" quat="0.707107 0 -0.707107 0" rgba=".72 .76 .82 1" contype="0" conaffinity="0" density="0" />
         <geom name="cad_3_0_196__id_custom_pla_spacer__0" type="mesh" mesh="0_196__id_custom_pla_spacer__0_75__od__0_125__l___3eda5ec98f86a785cf1a6c67a3b9333e" pos="-0.779577 -0.325496 0.108782" quat="0.707107 0 0.707107 0" rgba=".72 .76 .82 1" contype="0" conaffinity="0" density="0" />
@@ -621,7 +621,7 @@
       <geom name="cad_431_sym_bearing_hat_spacer" type="mesh" mesh="sym_bearing_hat_spacer" pos="-0.004826 0.27742 0.210837" quat="0.951933 0.306307 0 0" rgba=".72 .76 .82 1" contype="0" conaffinity="0" density="0" />
       <geom name="cad_432_sym_bearing_hat_spacer" type="mesh" mesh="sym_bearing_hat_spacer" pos="-0.004826 0.254 0.0254" quat="1 0 0 0" rgba=".72 .76 .82 1" contype="0" conaffinity="0" density="0" />
       <body name="kraken_rotor" pos="-0.0296 0.1308 0.152396148">
-        <joint name="kraken_shaft" type="hinge" axis="-1 0 0" damping=".001" armature=".000035" />
+        <joint name="kraken_shaft" type="hinge" axis="-1 0 0" damping=".0000617" armature=".000035" />
         <inertial pos="0 0 0" mass=".025" diaginertia="0.0000028 0.0000017 0.0000017" />
         <geom name="cad_268_16t_steel_spur_gear__20_dp__1_" type="mesh" mesh="16t_steel_spur_gear__20_dp__1_2__width__splinexs_bore___configuration__16t" pos="-1.64e-05 2.7e-05 3.852e-06" quat="0.5 -0.5 0.5 0.5" rgba=".66 .72 .78 1" contype="0" conaffinity="0" density="0" />
       </body>
@@ -659,13 +659,13 @@
     </body>
     <body name="foam_piece" pos="-.411 -.32 .0763">
       <freejoint name="foam_piece" />
-      <geom name="foam_cylinder" type="cylinder" size=".0762 .2286" quat=".707106781 0 .707106781 0" mass=".22" rgba=".95 .45 .07 1" contype="1" conaffinity="3" friction="1.1 .015 .004" condim="6" priority="2" solref=".018 1" solimp=".15 .72 .016 .5 2" />
+      <geom name="foam_cylinder" type="cylinder" size=".0762 .2286" quat=".707106781 0 .707106781 0" mass=".27" rgba=".95 .45 .07 1" contype="1" conaffinity="3" friction="1.1 .015 .004" condim="6" priority="2" solref=".018 1" solimp=".15 .72 .016 .5 2" />
     </body>
   </worldbody>
   <actuator>
     <general name="Rollers_Kraken_3_V" joint="kraken_shaft" gaintype="fixed" gainprm="0.590833333333" biastype="affine" biasprm="0 0 -0.011222423796" ctrllimited="true" ctrlrange="-12 12" forcelimited="true" forcerange="-0.774863387978 0.774863387978" />
-    <general name="Pivot_Kraken_1_V" joint="CAD_deployment_pivot" gaintype="fixed" gainprm="0.590833333333" biastype="affine" biasprm="0 0 -0.011222423796" ctrllimited="true" ctrlrange="-12 12" forcelimited="true" forcerange="-0.774863387978 0.774863387978" gear="25" />
-    <general name="Pivot_Kraken_4_V" joint="CAD_deployment_pivot" gaintype="fixed" gainprm="0.590833333333" biastype="affine" biasprm="0 0 -0.011222423796" ctrllimited="true" ctrlrange="-12 12" forcelimited="true" forcerange="-0.774863387978 0.774863387978" gear="25" />
+    <general name="Pivot_Kraken_1_V" joint="CAD_deployment_pivot" gaintype="fixed" gainprm="0.590833333333" biastype="affine" biasprm="0 0 -0.011222423796" ctrllimited="true" ctrlrange="-12 12" forcelimited="true" forcerange="-0.774863387978 0.774863387978" gear="20.3645833333" />
+    <general name="Pivot_Kraken_4_V" joint="CAD_deployment_pivot" gaintype="fixed" gainprm="0.590833333333" biastype="affine" biasprm="0 0 -0.011222423796" ctrllimited="true" ctrlrange="-12 12" forcelimited="true" forcerange="-0.774863387978 0.774863387978" gear="20.3645833333" />
     <motor name="Foam_push_N" joint="foam_piece" gear="0 1 0 0 0 0" ctrllimited="true" ctrlrange="-5 5" />
   </actuator>
   <equality>

@@ -936,12 +936,12 @@ byId("add-foam").onclick = async () => {
       pos:`${center.x} ${bounds.isEmpty() ? -.2 : bounds.min.y-.14} ${floor+.0763}`});
     add(foam, "freejoint", {name:"foam_piece"});
     add(foam, "geom", {name:"foam_cylinder", type:"cylinder", size:".0762 .2286",
-      quat:".70710678 0 .70710678 0", mass:".22", rgba:".95 .47 .1 1",
+      quat:".70710678 0 .70710678 0", mass:".27", rgba:".95 .47 .1 1",
       priority:"2", solref:".025 1", solimp:".15 .72 .022 .5 2", contype:"1", conaffinity:"7"});
     const next = {...files, [entry]: strToU8(new XMLSerializer().serializeToString(xml))};
     if (!await rebuildProject(next, "Adding the foam roller")) return;
     setFoamMode(true);
-    message("Added a 6 × 18 inch foam roller with estimated mass 0.22 kg. Drag it to position it.");
+    message("Added a 6 × 18 inch foam roller with estimated mass 0.27 kg. Drag it to position it.");
   } catch (error) { message(String(error), true); }
 };
 byId("drag-foam").onclick = () => {
