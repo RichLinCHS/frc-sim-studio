@@ -536,7 +536,7 @@ mountImportPage({
     let result;
     try {
       result = await compileInBackground(mounted.files, entry, units, progress, signal, true, true);
-      if (mounted.count) result.imported.notice += " Fixed " + mounted.count + " fixtures and belt or chain visuals to their mounts.";
+      if (mounted.count) result.imported.notice += " Fixed " + mounted.count + " parts with fixture, chain, or sprocket mounting repairs.";
     } catch (error) {
       if (!mounted.count || signal.aborted) throw error;
       result = await compileInBackground(files, entry, units, progress, signal, true, true);
@@ -584,7 +584,7 @@ mountImportPage({
           imported.files = rebuilt.imported.files;
           if (needsContacts) imported.notice += contactNotice;
           if (hardware.count) imported.notice += " Attached " + hardware.count + " parts to matching shafts.";
-          if (fixtures.count) imported.notice += " Fixed " + fixtures.count + " fixtures and belt or chain visuals to their mounts.";
+          if (fixtures.count) imported.notice += " Fixed " + fixtures.count + " parts with fixture, chain, or sprocket mounting repairs.";
         } catch (error) {
           if (signal.aborted) throw error;
           if (needsContacts && (hardware.count || fixtures.count)) {

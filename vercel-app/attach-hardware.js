@@ -53,12 +53,41 @@ export function attachHardware(files, entry, source, target, position, quaternio
 }
 
 
+function mountChainOutsideSprocket(chain) {
+  if (chain.querySelector(":scope > joint, :scope > freejoint")) return false;
+  let mount = chain;
+  const wrapper = chain.parentElement;
+  if (/^cylindrical_\d+$/.test(wrapper?.getAttribute("name") || "")) {
+    if (wrapper.querySelector(":scope > joint, :scope > freejoint")) return false;
+    mount = wrapper;
+  }
+  const path = [];
+  for (let ancestor = mount.parentElement; ancestor && ancestor.tagName !== "worldbody"; ancestor = ancestor.parentElement) {
+    path.unshift(ancestor);
+    const joint = ancestor.querySelector(":scope > joint, :scope > freejoint");
+    if (!joint) continue;
+    if (!/sprocket/i.test(ancestor.getAttribute("name") || "")) return false;
+    let parent = ancestor.parentElement;
+    for (const original of path) {
+      const frame = chain.ownerDocument.createElement("frame");
+      for (const attr of ["pos", "quat", "euler", "axisangle", "xyaxes", "zaxis", "childclass"]) {
+        if (original.hasAttribute(attr)) frame.setAttribute(attr, original.getAttribute(attr));
+      }
+      parent.appendChild(frame);
+      parent = frame;
+    }
+    parent.appendChild(mount);
+    return true;
+  }
+  return false;
+}
+
 export function stabilizeIntakeFixtures(files, entry) {
   const documents = modelDocuments(files, entry);
   const jointsInUse = new Set();
   for (const xml of documents.values()) {
-    for (const node of xml.querySelectorAll("[joint], [joint1], [joint2], [objtype=joint]")) {
-      for (const key of ["joint", "joint1", "joint2", "objname"]) jointsInUse.add(node.getAttribute(key));
+    for (const node of xml.querySelectorAll("[joint], [joint1], [joint2], [objtype=joint], [reftype=joint]")) {
+      for (const key of ["joint", "joint1", "joint2", "objname", "refname"]) jointsInUse.add(node.getAttribute(key));
     }
   }
   const repaired = {...files};
@@ -68,19 +97,32 @@ export function stabilizeIntakeFixtures(files, entry) {
     let changed = false;
     for (const body of xml.querySelectorAll("body[name]")) {
       const name = body.getAttribute("name");
-      if (/loop_closure/i.test(name) ||
-          !/bearing_retention_plate|pivot_belt_guard|time_of_flight_sensor|(?:^|_)\d+(?:t|_links)__?.*?(?:_wide_belt|_chain)(?:_|$)/i.test(name)) continue;
+      const bearingHat = /bearing_hat/i.test(name);
+      const sprocket = /sprocket/i.test(name);
+      const chain = /(?:^|_)\d+_links_+.*_chain(?:_|$)/i.test(name);
+      const fixture = bearingHat || chain ||
+        /bearing_retention_plate|pivot_belt_guard|time_of_flight_sensor|(?:^|_)\d+t_+.*_wide_belt(?:_|$)/i.test(name);
+      if ((!fixture && !sprocket) || (/loop_closure/i.test(name) && !bearingHat)) continue;
       const wrapper = body.parentElement;
       const mate = wrapper.getAttribute("name") || "";
-      if (wrapper.tagName !== "body" || !/^(?:cylindrical|pin_slot)_\d+$/.test(mate)) continue;
-      const outer = wrapper.querySelectorAll(":scope > joint, :scope > freejoint");
       const inner = body.querySelectorAll(":scope > joint, :scope > freejoint");
-      if (outer.length !== 1 || inner.length !== 1 ||
-          outer[0].getAttribute("name") !== mate || inner[0].getAttribute("name") !== mate + "_1" ||
-          jointsInUse.has(mate) || jointsInUse.has(mate + "_1") ||
-          wrapper.querySelectorAll(":scope > body").length !== 1 || wrapper.querySelector(":scope > geom, :scope > frame")) continue;
-      outer[0].remove();
-      inner[0].remove();
+      const innerName = inner[0]?.getAttribute("name") || "";
+      const outer = wrapper.querySelectorAll(":scope > joint, :scope > freejoint");
+      const generatedPair = wrapper.tagName === "body" && /^(?:cylindrical|pin_slot)_\d+(?:_loop_closure)?$/.test(mate) &&
+        inner.length === 1 && outer.length === 1 && outer[0].getAttribute("name") === mate &&
+        outer[0].getAttribute("type") === "slide" && innerName === mate + "_1" &&
+        wrapper.querySelectorAll(":scope > body").length === 1 && !wrapper.querySelector(":scope > geom, :scope > frame");
+      let secured = false;
+      if (generatedPair && !jointsInUse.has(mate) && (sprocket || !jointsInUse.has(innerName))) {
+        outer[0].remove();
+        if (!sprocket) inner[0].remove();
+        secured = true;
+      } else if (bearingHat && inner.length === 1 && /^revolute_\d+$/.test(innerName) && !jointsInUse.has(innerName)) {
+        inner[0].remove();
+        secured = true;
+      }
+      if (chain && mountChainOutsideSprocket(body)) secured = true;
+      if (!secured) continue;
       changed = true;
       count++;
     }
