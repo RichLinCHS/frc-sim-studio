@@ -1117,7 +1117,7 @@ function selectPart(name, shape = null, joint = null) {
   }
   const summary = byId("part-selection-summary");
   summary.hidden = selectedParts.size < 2;
-  summary.textContent = selectedParts.size + " parts selected. Controls below apply to the active part.";
+  summary.textContent = selectedParts.size + " parts selected. Attachment can apply to the group.";
   const section = byId("part-selection");
   section.hidden = !selectedPart;
   if (!selectedPart) return;
@@ -1155,8 +1155,11 @@ function selectPart(name, shape = null, joint = null) {
   byId("add-joint-transmission").disabled = !hinge;
   byId("add-joint-transmission").onclick = () => openJointTransmission(hinge);
   byId("part-drive-actions").hidden = !ratioForm.elements.driver.options.length;
-  byId("attach-hardware").hidden = !editableParts.has(name) ||
-    (model.body_jntnum[id] !== 0 && !(model.body_jntnum[id] === 1 && partKind(id) === "hinge"));
+  const attachButton = byId("attach-hardware");
+  const attachCount = new Set([...selectedParts.values()].map(item => item.name)).size;
+  attachButton.hidden = attachCount < 2 && (!editableParts.has(name) ||
+    (model.body_jntnum[id] !== 0 && !(model.body_jntnum[id] === 1 && partKind(id) === "hinge")));
+  attachButton.textContent = attachCount > 1 ? "Attach selected parts to shaft or parent" : "Attach to shaft or parent";
   byId("part-drive-joint").textContent = hinge ? "Drive joint · " + hinge : "Choose an output hinge when adding a motor.";
   byId("selected-driver").disabled = byId("selected-driven").disabled = !hinge || byId("apply").disabled;
   if (!editable) byId("part-motion").textContent += " · Joint editing unavailable for this body";
@@ -1404,29 +1407,40 @@ function relativeBodyPose(data, moving, target) {
 function relativeHardwarePose(source, parent) {
   return relativeBodyPose(data, partId(source), partId(parent));
 }
+let hardwareSources = [];
 hardwareForm.elements.parent.onchange = () => {
   const parent = hardwareForm.elements.parent.value;
-  hardwareForm.elements.position.value = parent ? relativeHardwarePose(selectedPart, parent).position
-    .toArray().map(value => value * 1000).join(" ") : "";
+  hardwareForm.elements.position.value = parent && hardwareSources.length === 1 ?
+    relativeHardwarePose(hardwareSources[0], parent).position.toArray().map(value => value * 1000).join(" ") : "";
 };
 byId("attach-hardware").onclick = () => {
-  const moving = partId(selectedPart);
-  if (moving < 1) return;
+  if (!selectedPart) return;
+  hardwareSources = [...new Set([...selectedParts.values()].map(item => item.name))];
+  const group = hardwareSources.length > 1;
   pause();
+  const moving = new Set(hardwareSources.map(partId));
   const candidates = [...editableParts.keys()].filter(name => {
-    let id = partId(name);
-    if (id < 1) return false;
-    while (id > 0) {
-      if (id === moving) return false;
-      id = model.body_parentid[id];
+    const id = partId(name);
+    if (id < 1 || (!group && moving.has(id))) return false;
+    for (let parent = model.body_parentid[id]; parent > 0; parent = model.body_parentid[parent]) {
+      if (moving.has(parent)) return false;
     }
     return true;
   });
-  hardwareForm.elements.parent.replaceChildren(new Option("Choose a parent", ""),
-    ...candidates.sort().map(name => new Option(name, name)));
+  candidates.sort((a, b) => Number(!isDriveHinge(model.body_jntadr[partId(a)])) -
+    Number(!isDriveHinge(model.body_jntadr[partId(b)])) || a.localeCompare(b));
+  hardwareForm.elements.parent.replaceChildren(new Option("Choose a shaft or parent", ""),
+    ...candidates.map(name => new Option(name, name)));
+  byId("hardware-position").hidden = hardwareForm.elements.position.disabled = group;
   hardwareForm.elements.position.value = "";
-  byId("hardware-part").textContent = byId("part-name").textContent +
-    (model.body_jntnum[moving] ? ". Attaching replaces this part’s hinge with a rigid connection." : "");
+  byId("hardware-part").textContent = group ? hardwareSources.length + " selected bodies" : byId("part-name").textContent;
+  byId("hardware-position-hint").textContent = group
+    ? "Each selected body keeps its current position. If the chosen shaft is selected, it becomes the parent."
+    : "Choosing a parent starts with the current position. Edit the coordinates if the hardware needs to move.";
+  if (hardwareSources.some(name => model.body_jntnum[partId(name)])) {
+    byId("hardware-position-hint").textContent += " Attachment replaces a movable part’s own hinge with a rigid connection.";
+  }
+  byId("confirm-attach-hardware").textContent = group ? "Attach selected parts" : "Attach part";
   hardwareError.textContent = "";
   hardwareDialog.showModal();
 };
@@ -1435,13 +1449,28 @@ hardwareForm.onsubmit = async event => {
   event.preventDefault();
   try {
     const parent = hardwareForm.elements.parent.value;
-    const position = hardwareForm.elements.position.value.trim().split(/[\s,]+/).map(Number);
-    if (!parent || position.length !== 3 || !position.every(Number.isFinite)) throw Error("Choose a parent and enter three coordinates.");
-    const {orientation: q} = relativeHardwarePose(selectedPart, parent);
-    const next = attachHardware(files, entry, selectedPart, parent, position.map(value => value / 1000), [q.w, q.x, q.y, q.z], {lockHinge:true});
+    if (!parent) throw Error("Choose a shaft or parent.");
+    const sources = hardwareSources.filter(name => name !== parent);
+    const single = hardwareSources.length === 1;
+    const coordinates = hardwareForm.elements.position.value.trim().split(/[\s,]+/).map(Number);
+    if (single && (coordinates.length !== 3 || !coordinates.every(Number.isFinite))) throw Error("Enter three coordinates.");
+    let next = files;
+    for (const name of sources) {
+      try {
+        if (!editableParts.has(name)) throw Error("This part cannot be edited in the model file.");
+        const id = partId(name);
+        if (model.body_jntnum[id] && partKind(id) !== "hinge") throw Error("Only a fixed part or a part with one hinge can be attached.");
+        const {position, orientation:q} = relativeHardwarePose(name, parent);
+        next = attachHardware(next, entry, name, parent, single ? coordinates.map(value => value / 1000) : position.toArray(),
+          [q.w, q.x, q.y, q.z], {lockHinge:true});
+      } catch (error) {
+        throw Error(name + ". " + (error.message || String(error)));
+      }
+    }
     hardwareDialog.close();
-    if (await rebuildProject(next, "Attaching hardware")) message("Hardware attached. It now follows its new parent.");
-    else hardwareDialog.showModal();
+    if (await rebuildProject(next, "Attaching hardware")) {
+      message(single ? "Hardware attached. It now follows its new parent." : "Attached " + sources.length + " parts to " + parent + ".");
+    } else hardwareDialog.showModal();
   } catch (error) {
     if (!hardwareDialog.open) hardwareDialog.showModal();
     hardwareError.textContent = error.message || String(error);

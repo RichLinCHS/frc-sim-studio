@@ -127,10 +127,10 @@
 <dialog id="hardware-dialog"><form id="hardware-form">
 <h2>Attach hardware</h2><p id="hardware-part"></p>
 <label>Parent part<select name="parent" required></select></label>
-<label>Local X Y Z position (mm)<input name="position" required></label>
-<p>Choosing a parent starts with the current position. Edit the coordinates if the hardware needs to move.</p>
+<label id="hardware-position">Local X Y Z position (mm)<input name="position" required></label>
+<p id="hardware-position-hint"></p>
 <p id="hardware-error" role="alert"></p>
-<div><button id="hardware-cancel" type="button">Cancel</button> <button class="primary">Attach part</button></div>
+<div><button id="hardware-cancel" type="button">Cancel</button> <button class="primary" id="confirm-attach-hardware">Attach part</button></div>
 </form></dialog>
 <dialog id="plate-dialog"><form id="plate-form">
 <h2>Plate material &amp; load</h2><p id="plate-part"></p>
