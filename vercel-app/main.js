@@ -394,7 +394,20 @@ function importInWorker(payload, progress, signal) {
 async function compileInBackground(files, entry, units, progress, signal) {
   const urdf = !!entry && /\.urdf$/i.test(entry);
   const prepared = urdf ? prepareUrdf(files, entry) : files;
-  const payload = {files: prepared, entry, units, urdf};
+  const drives = [];
+  if (urdf) {
+    const xml = new DOMParser().parseFromString(strFromU8(prepared["source.urdf"]), "application/xml");
+    for (const transmission of xml.querySelectorAll("robot > transmission")) {
+      const actuator = transmission.querySelector(":scope > actuator");
+      const joint = transmission.querySelector(":scope > joint")?.getAttribute("name");
+      const name = actuator?.getAttribute("name");
+      const reduction = Number(actuator?.querySelector("mechanicalReduction")?.textContent);
+      if (joint && /kraken.*x60/i.test(name || "") && Number.isFinite(reduction) && reduction > 0) {
+        drives.push({joint, name: name.replace(/[^a-z0-9_]/gi, "_"), reduction});
+      }
+    }
+  }
+  const payload = {files: prepared, entry, units, urdf, drives};
   try {
     return await importInWorker(payload, progress, signal);
   } catch (error) {

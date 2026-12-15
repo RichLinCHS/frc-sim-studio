@@ -1,5 +1,5 @@
 import {strFromU8, strToU8} from "fflate";
-import {compile} from "./model.js";
+import {compile, krakenAttributes} from "./model.js";
 import {finishUrdf} from "./cad.js";
 import {stageImportFloor, compileFloorModel} from "./import-floor.js";
 
@@ -66,7 +66,7 @@ function emptyCylindricalLinks(xml) {
   }
   return links;
 }
-export function compileUrdf(engine, files, entry, progress) {
+export function compileUrdf(engine, files, entry, progress, drives = []) {
   const working = {...files};
   let proxies = null;
   const urdf = strFromU8(files["source.urdf"]);
@@ -114,11 +114,12 @@ export function compileUrdf(engine, files, entry, progress) {
     if (estimatedLinks.size) {
       imported.notice += ` Estimated inertia for ${[...estimatedLinks].join(", ")}. Verify these before using torque results.`;
     }
+    const motorsAdded = stageMotors(engine, imported, model, drives);
     const floorAdded = stageImportFloor(imported, model);
     if (!proxies) {
-      if (!floorAdded) return {imported, model};
-      progress("Adding a floor below the model…");
-      const grounded = compileFloorModel(engine, imported);
+      if (!floorAdded && !motorsAdded) return {imported, model};
+      progress("Preparing the floor and imported drivetrain…");
+      const grounded = floorAdded ? compileFloorModel(engine, imported) : compile(engine, imported.files, imported.entry);
       model.delete();
       return {imported, model: grounded};
     }
@@ -134,4 +135,25 @@ export function compileUrdf(engine, files, entry, progress) {
     model.delete();
     throw error;
   }
+}
+
+function stageMotors(engine, imported, model, drives) {
+  const tags = [];
+  const used = new Set();
+  const escape = value => String(value).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+  for (const {joint, name, reduction} of drives) {
+    const id = engine.mj_name2id(model, engine.mjtObj.mjOBJ_JOINT.value, joint);
+    if (id < 0 || model.jnt_type[id] !== 3 || used.has(name)) continue;
+    used.add(name);
+    const attrs = krakenAttributes(joint, name, reduction, 40);
+    tags.push("<general " + Object.entries(attrs).map(([key, value]) => key + '="' + escape(value) + '"').join(" ") + "/>");
+  }
+  if (!tags.length) return false;
+  const xml = strFromU8(imported.files[imported.entry]);
+  const updated = /<\/actuator>/.test(xml)
+    ? xml.replace("</actuator>", tags.join("") + "</actuator>")
+    : xml.replace("</mujoco>", "<actuator>" + tags.join("") + "</actuator></mujoco>");
+  imported.files[imported.entry] = strToU8(updated);
+  imported.notice += " Configured " + tags.length + " Kraken X60 motor(s) from exported transmissions with a 40 A current limit.";
+  return true;
 }
