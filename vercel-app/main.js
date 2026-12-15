@@ -10,6 +10,7 @@ import {plateEstimate, readPlateSettings, samplePlateContact, savePlateSettings}
 import {addCollisionShapes, enableFloorContact} from "./collision-setup.js";
 import {deformableCylinders, makeDeformable} from "./deformable-parts.js";
 import {attachHardware} from "./attach-hardware.js";
+import {missingSolidShapes} from "./solid-shapes.js";
 import "./style.css";
 
 const byId = id => document.getElementById(id);
@@ -994,6 +995,17 @@ function appendFloor(xml, worldbody, height) {
     floor.setAttribute(key, value);
   }
 }
+
+byId("add-missing-solids").onclick = async () => {
+  try {
+    const shapes = missingSolidShapes(physics, model).filter(shape => editableParts.has(shape.body));
+    if (!shapes.length) { message("No missing solid contact shapes found."); return; }
+    const next = addCollisionShapes(files, entry, shapes);
+    if (await rebuildProject(next, "Adding solid contacts")) {
+      message("Added " + shapes.length + " solid contact shapes. Save your project to keep them.");
+    }
+  } catch (error) { message(error.message || String(error), true); }
+};
 
 byId("floor-contact").onclick = async () => {
   const floor = groundedPlane();

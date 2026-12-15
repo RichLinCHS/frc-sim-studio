@@ -1,4 +1,5 @@
 import {strToU8} from "fflate";
+import {solidShapeAttributes} from "./solid-shapes.js";
 import {modelDocuments} from "./model.js";
 
 export function addCollisionShapes(files, entry, shapes) {
@@ -28,7 +29,7 @@ export function addCollisionShapes(files, entry, shapes) {
       const axis = [[1, 0, 0], [0, 1, 0], [0, 0, 1]][shape.axis];
       attrs.zaxis = axis.join(" ");
     }
-    for (const [key, value] of Object.entries(attrs)) geom.setAttribute(key, value);
+    for (const [key, value] of Object.entries(shape.markedSolid ? solidShapeAttributes(shape, name) : attrs)) geom.setAttribute(key, value);
     body.node.appendChild(geom);
     modified.add(body.path);
   }

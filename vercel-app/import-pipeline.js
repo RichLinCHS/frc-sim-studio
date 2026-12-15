@@ -1,6 +1,7 @@
 import {compile} from "./model.js";
 import {importProject} from "./cad.js";
 import {mergeObjSections} from "./obj-sections.js";
+import {insertImportedSolids} from "./solid-shapes.js";
 import {compileUrdf} from "./urdf-shell.js";
 
 export async function compileImport(engine, {files, entry, units, urdf, drives}, progress) {
@@ -12,6 +13,12 @@ export async function compileImport(engine, {files, entry, units, urdf, drives},
       progress("Joining OBJ mesh sections…");
       merged = mergeObjSections(files);
       ({model, imported} = compileUrdf(engine, files, entry, progress, drives));
+      if (insertImportedSolids(engine, imported, model)) {
+        progress("Building solid contacts for the assembly…");
+        model.delete();
+        model = null;
+        model = compile(engine, imported.files, imported.entry);
+      }
     } else {
       progress("Reading model and converting geometry…");
       imported = await importProject(engine, files, units, undefined, entry);
