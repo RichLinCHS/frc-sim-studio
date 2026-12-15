@@ -1,7 +1,7 @@
 import {strToU8} from "fflate";
 import {modelDocuments} from "./model.js";
 
-export function attachHardware(files, entry, source, target, position, quaternion, keepChildren = false) {
+export function attachHardware(files, entry, source, target, position, quaternion, {keepChildren = false, lockHinge = false} = {}) {
   const documents = modelDocuments(files, entry);
   const bodies = new Map();
   for (const [path, xml] of documents) {
@@ -13,8 +13,20 @@ export function attachHardware(files, entry, source, target, position, quaternio
     if (keepChildren) return files;
     throw Error("A part cannot attach to one of its own children.");
   }
-  if (from.body.querySelector(":scope > joint, :scope > freejoint")) {
-    throw Error("Fix the hardware's own joint before attaching it.");
+  const joints = [...from.body.querySelectorAll(":scope > joint, :scope > freejoint")];
+  if (joints.length) {
+    const joint = joints[0];
+    const name = joint.getAttribute("name");
+    const canLock = lockHinge && joints.length === 1 && joint.tagName === "joint";
+    const referenced = name && [...documents.values()].some(xml =>
+      [...xml.querySelectorAll("[joint], [joint1], [joint2], [objtype=joint], [reftype=joint], key[qpos], key[qvel]")].some(node =>
+        node.tagName === "key" || ["joint", "joint1", "joint2", "objname", "refname"].some(key => node.getAttribute(key) === name)));
+    if (!canLock || referenced) {
+      if (keepChildren) return files;
+      throw Error(referenced ? "This part's joint is used by a motor, constraint, sensor, or keyframe."
+        : "Fix the hardware's own joint before attaching it.");
+    }
+    joint.remove();
   }
   if (keepChildren) {
     const children = [...from.body.children].filter(node => node.tagName === "body");

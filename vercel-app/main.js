@@ -874,18 +874,27 @@ function prepareShaftHardware(sourceFiles, sourceEntry, model) {
   let files = sourceFiles, count = 0;
   try {
     physics.mj_kinematics(model, pose);
-    for (const name of parts.keys()) {
+    for (const [name, part] of parts) {
       const drivePart = /(?:^|[^a-z])(?:wheel|pulley|sprocket|gear|hub|coupler|collar)(?:$|[^a-z])/i.test(name);
       const keyedSpacer = /spacer/i.test(name) && /hex|keyed|spline/i.test(name);
       if ((!drivePart && !keyedSpacer) ||
           /shaft|axle|bearing|mount|motor|guard|housing|gearbox|belt|chain/i.test(name) ||
           (/plate/i.test(name) && !/sprocket|gear/i.test(name))) continue;
       const id = bodyId(name);
-      if (id <= 0 || model.body_jntnum[id]) continue;
+      if (id <= 0 || model.body_jntnum[id] > 1) continue;
+      const joint = model.body_jntadr[id];
+      const namedJoint = part.joints[0]?.getAttribute("name") || "";
+      const keyed = /hex|keyed|spline/i.test(name);
+      const lockHinge = model.body_jntnum[id] === 1 && model.jnt_type[joint] === 3 && keyed &&
+        /^(?:pin_slot|cylindrical)_\d+_1$/.test(namedJoint);
+      if (model.body_jntnum[id] && !lockHinge) continue;
+      let parent = model.body_parentid[id];
+      const parentName = physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, parent) || "";
+      if (lockHinge && namedJoint === parentName + "_1") parent = model.body_parentid[parent];
       const currentRoot = model.body_weldid[id];
       // A URDF mate tree can put a wheel under the neighboring roller.
       const carrier = shafts.some(shaft => shaft.id === currentRoot)
-        ? model.body_weldid[model.body_parentid[currentRoot]] : currentRoot;
+        ? model.body_weldid[model.body_parentid[currentRoot]] : lockHinge ? model.body_weldid[parent] : currentRoot;
       const bounds = shaftBounds(model, id);
       if (bounds.isEmpty()) continue;
       const center = bounds.getCenter(new THREE.Vector3());
@@ -896,14 +905,19 @@ function prepareShaftHardware(sourceFiles, sourceEntry, model) {
         const axis = new THREE.Vector3().fromArray(model.jnt_axis, shaft.joint * 3);
         const offset = point.clone().sub(new THREE.Vector3().fromArray(model.jnt_pos, shaft.joint * 3));
         const radial = offset.addScaledVector(axis, -offset.dot(axis)).length();
-        return radial <= .002 && shaft.bounds.clone().expandByScalar(.002).containsPoint(point)
+        const localAxis = axis.clone().applyQuaternion(relative.orientation.clone().invert());
+        if (lockHinge && Math.abs(localAxis.dot(new THREE.Vector3().fromArray(model.jnt_axis, joint * 3))) < .99) return [];
+        const projectedHalf = (box, direction) => box.getSize(new THREE.Vector3()).dot(
+          new THREE.Vector3(Math.abs(direction.x), Math.abs(direction.y), Math.abs(direction.z))) / 2;
+        const axialDistance = Math.abs(point.clone().sub(shaft.bounds.getCenter(new THREE.Vector3())).dot(axis));
+        return radial <= .002 && axialDistance <= projectedHalf(shaft.bounds, axis) + projectedHalf(bounds, localAxis) + .002
           ? [{shaft, relative}] : [];
       });
       if (matches.length !== 1) continue;
       const [{shaft, relative}] = matches;
       if (shaft.id === currentRoot) continue;
       const q = relative.orientation;
-      const attached = attachHardware(files, sourceEntry, name, shaft.name, relative.position.toArray(), [q.w, q.x, q.y, q.z], true);
+      const attached = attachHardware(files, sourceEntry, name, shaft.name, relative.position.toArray(), [q.w, q.x, q.y, q.z], {keepChildren:true, lockHinge});
       if (attached === files) continue;
       files = attached;
       count++;
@@ -1093,7 +1107,8 @@ function selectPart(name, shape = null, joint = null) {
   byId("add-joint-transmission").disabled = !hinge;
   byId("add-joint-transmission").onclick = () => openJointTransmission(hinge);
   byId("part-drive-actions").hidden = !ratioForm.elements.driver.options.length;
-  byId("attach-hardware").hidden = !editableParts.has(name) || model.body_jntnum[id] !== 0;
+  byId("attach-hardware").hidden = !editableParts.has(name) ||
+    (model.body_jntnum[id] !== 0 && !(model.body_jntnum[id] === 1 && partKind(id) === "hinge"));
   byId("part-drive-joint").textContent = hinge ? "Drive joint · " + hinge : "Choose an output hinge when adding a motor.";
   byId("selected-driver").disabled = byId("selected-driven").disabled = !hinge || byId("apply").disabled;
   if (!editable) byId("part-motion").textContent += " · Joint editing unavailable for this body";
@@ -1362,7 +1377,8 @@ byId("attach-hardware").onclick = () => {
   hardwareForm.elements.parent.replaceChildren(new Option("Choose a parent", ""),
     ...candidates.sort().map(name => new Option(name, name)));
   hardwareForm.elements.position.value = "";
-  byId("hardware-part").textContent = byId("part-name").textContent;
+  byId("hardware-part").textContent = byId("part-name").textContent +
+    (model.body_jntnum[moving] ? ". Attaching replaces this part’s hinge with a rigid connection." : "");
   hardwareError.textContent = "";
   hardwareDialog.showModal();
 };
@@ -1374,7 +1390,7 @@ hardwareForm.onsubmit = async event => {
     const position = hardwareForm.elements.position.value.trim().split(/[\s,]+/).map(Number);
     if (!parent || position.length !== 3 || !position.every(Number.isFinite)) throw Error("Choose a parent and enter three coordinates.");
     const {orientation: q} = relativeHardwarePose(selectedPart, parent);
-    const next = attachHardware(files, entry, selectedPart, parent, position.map(value => value / 1000), [q.w, q.x, q.y, q.z]);
+    const next = attachHardware(files, entry, selectedPart, parent, position.map(value => value / 1000), [q.w, q.x, q.y, q.z], {lockHinge:true});
     hardwareDialog.close();
     if (await rebuildProject(next, "Attaching hardware")) message("Hardware attached. It now follows its new parent.");
     else hardwareDialog.showModal();
