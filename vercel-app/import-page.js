@@ -304,7 +304,15 @@ export function mountImportPage({open, pause, ready}) {
     updateTime();
     const timer = setInterval(updateTime, 500);
     try {
-      await open(inspection.files, chosen, get("mesh-units").value, title, announce, currentImport.signal);
+      const startImport = () => open(inspection.files, chosen, get("mesh-units").value, title, announce, currentImport.signal);
+      if (navigator.locks) {
+        await navigator.locks.request("frc-sim-studio-import", {ifAvailable:true}, lock => {
+          if (!lock) throw Error("Another FRC Sim Studio tab is importing. Wait for it to finish, or cancel it in that tab and retry here.");
+          return startImport();
+        });
+      } else {
+        await startImport();
+      }
       estimate.record((performance.now() - started) / 1000);
       location.hash = "";
       announce("");

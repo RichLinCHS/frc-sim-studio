@@ -536,8 +536,9 @@ mountImportPage({
       result = await compileInBackground(files, entry, units, progress, signal, true, true);
       result.imported.notice += " Kept the saved fixture joints because the mounting repair did not compile.";
     }
-    const {imported, binary, model:compiled} = result;
-    let candidate = compiled || loadCompiled(physics, binary);
+    const imported = result.imported;
+    let candidate = result.model || loadCompiled(physics, result.binary);
+    result = null;
     try {
       const contactModel = {...imported, files:{...imported.files}};
       let needsContacts = insertImportedSolids(physics, contactModel, candidate);
@@ -2108,6 +2109,17 @@ byId("motor-form").onsubmit = async event => {
 try {
   renderer = new THREE.WebGLRenderer({antialias: true});
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
+  const startupError = byId("startup-error");
+  renderer.domElement.addEventListener("webglcontextlost", event => {
+    event.preventDefault();
+    pause();
+    startupError.textContent = "The browser paused the 3D display. Close extra simulator tabs to free memory. The display can resume when graphics are available.";
+    startupError.hidden = false;
+  });
+  renderer.domElement.addEventListener("webglcontextrestored", () => {
+    startupError.hidden = true;
+    needsRender = true;
+  });
   viewport.append(renderer.domElement);
   orbit = new OrbitControls(camera, renderer.domElement);
   orbit.addEventListener("change", () => { needsRender = true; });
@@ -2121,5 +2133,7 @@ try {
   starterModel();
   requestAnimationFrame(animate);
 } catch (error) {
-  message("The browser simulator could not start. " + String(error), true);
+  const startupError = byId("startup-error");
+  startupError.textContent = "The browser simulator could not start. " + String(error);
+  startupError.hidden = false;
 }
