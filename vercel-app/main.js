@@ -196,7 +196,7 @@ function buildInputs() {
   if (joints.length > 1) ratioForm.elements.driven.selectedIndex = 1;
   byId("apply").disabled = joints.length < 2;
   byId("add-motor").disabled = !joints.length;
-  byId("motor-form").elements.shaft.replaceChildren(...joints.map(name => new Option(name, name)));
+  byId("motor-form").elements.shaft.replaceChildren(new Option("Choose an output shaft", ""), ...joints.map(name => new Option(name, name)));
   const xml = new DOMParser().parseFromString(strFromU8(files[entry]), "application/xml");
   byId("stages").textContent = [...xml.querySelectorAll("equality > joint[joint2]")].map(node => {
     const ratio = (node.getAttribute("polycoef") || "0 1 0 0 0").trim().split(/\s+/)[1];
@@ -575,7 +575,6 @@ function renderPhysicsSetup() {
   if (!motorCount) next.push("Select a drive joint and assign its motor.");
   if (foamBody < 0) next.push("Add a foam roller if you want to test pickup.");
   byId("add-floor").hidden = groundedPlane() >= 0;
-  byId("intake-motors").hidden = ratioForm.elements.driver.options.length < 2;
   const nextList = byId("setup-next");
   nextList.replaceChildren(...next.map(text => {
     const row = document.createElement("li");
@@ -1084,54 +1083,16 @@ byId("cad-form").onsubmit = async event => {
     byId("cad-error").textContent = String(error);
   }
 };
-const intakeMotors = byId("intake-motor-form");
-const intakeMotorDialog = byId("intake-motor-dialog");
-byId("intake-motors").onclick = () => {
-  const options = [...ratioForm.elements.driver.options];
-  for (const [key, preferred] of [["pivot", ["CAD_deployment_pivot", "pivot"]], ["roller", ["kraken_shaft"]]]) {
-    const field = intakeMotors.elements[key];
-    field.replaceChildren(new Option("Choose a hinge", ""), ...options.map(option => option.cloneNode(true)));
-    field.value = preferred.find(name => options.some(option => option.value === name)) || "";
-  }
-  byId("intake-motor-error").textContent = "";
-  intakeMotorDialog.showModal();
-};
-byId("cancel-intake-motors").onclick = () => intakeMotorDialog.close();
-intakeMotors.onsubmit = async event => {
-  event.preventDefault();
-  const e = intakeMotors.elements;
-  try {
-    if (e.pivot.value === e.roller.value) throw Error("Choose different hinges for pivot and roller drive.");
-    const amps = e.amps.valueAsNumber;
-    let next = files;
-    for (const [id, shaft, reduction] of [
-      ["Pivot_Kraken_1_V", e.pivot.value, e.pivotRatio.valueAsNumber],
-      ["Pivot_Kraken_4_V", e.pivot.value, e.pivotRatio.valueAsNumber],
-      ["Rollers_Kraken_3_V", e.roller.value, e.rollerRatio.valueAsNumber]
-    ]) {
-      next = addKraken(next, entry, shaft, id, reduction, amps);
-    }
-    intakeMotorDialog.close();
-    if (await rebuildProject(next, "Adding pivot and roller motors")) {
-      message("Added two pivot Krakens and one roller Kraken. Set your transmission links before running.");
-    } else {
-      intakeMotorDialog.showModal();
-    }
-  } catch (error) {
-    if (!intakeMotorDialog.open) intakeMotorDialog.showModal();
-    byId("intake-motor-error").textContent = error.message || String(error);
-  }
-};
-
 function openMotorForm(shaft, source) {
   byId("motor-error").textContent = "";
   const controls = byId("motor-form").elements;
+  controls.shaft.value = "";
+  controls.reduction.value = "";
+  controls.limit.value = "";
   if (source) {
-    controls.shaft.selectedIndex = -1;
     if (shaft) controls.shaft.value = shaft;
     controls.name.value = selectedMotorName(source);
   } else {
-    if (controls.shaft.selectedIndex < 0) controls.shaft.selectedIndex = 0;
     controls.name.value = "Kraken_new";
   }
   byId("motor").showModal();
