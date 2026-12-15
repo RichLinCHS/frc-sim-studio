@@ -1109,9 +1109,43 @@ function foamMinimumHeight(q) {
   return bounds.isEmpty() ? -Infinity : data.qpos[q + 2] + data.geom_xpos[ground * 3 + 2] - bounds.min.z;
 }
 
+function foamPenetrations() {
+  const result = new Map();
+  const contactList = data.contact;
+  try {
+    for (let i = 0; i < data.ncon; i++) {
+      const contact = contactList.get(i);
+      if (!contact) continue;
+      try {
+        if (contact.dist >= 0) continue;
+        const [a, b] = contact.geom;
+        const [fa, fb] = contact.flex;
+        const owns = (geom, flex) =>
+          (geom >= 0 && model.geom_bodyid[geom] === foamBody) ||
+          (flex >= 0 && model.flex_vertbodyid[model.flex_vertadr[flex]] === foamBody);
+        const first = owns(a, fa), second = owns(b, fb);
+        if (first === second) continue;
+        const key = first ? b + "/" + fb : a + "/" + fa;
+        result.set(key, Math.max(result.get(key) || 0, -contact.dist));
+      } finally {
+        contact.delete();
+      }
+    }
+  } finally {
+    contactList.delete();
+  }
+  return result;
+}
+
+function foamBlocked(baseline) {
+  return [...foamPenetrations()].some(([key, depth]) => depth > Math.max(.001, (baseline.get(key) || 0) + .0001));
+}
+
 function rotateFoam(direction) {
   if (!foamMode || foamBody < 0) return;
   const joint = model.body_jntadr[foamBody], q = model.jnt_qposadr[joint];
+  const before = data.qpos.slice(q, q + 7);
+  const baseline = foamPenetrations();
   const axis = new THREE.Vector3().setComponent(Number(byId("piece-rotate-axis").value), 1);
   const current = new THREE.Quaternion(data.qpos[q+4], data.qpos[q+5], data.qpos[q+6], data.qpos[q+3]);
   const change = new THREE.Quaternion().setFromAxisAngle(axis, direction * Math.PI / 12);
@@ -1125,8 +1159,13 @@ function rotateFoam(direction) {
   if (data.qpos[q + 2] < minimum) {
     data.qpos[q + 2] = minimum;
     physics.mj_forward(model, data);
-    syncPose();
   }
+  if (foamBlocked(baseline)) {
+    data.qpos.set(before, q);
+    physics.mj_forward(model, data);
+    message("A solid surface blocks that rotation. Lift or move the game piece first.");
+  }
+  syncPose();
 }
 
 byId("piece-rotate-left").onclick = () => rotateFoam(-1);
@@ -1161,14 +1200,32 @@ viewport.addEventListener("pointermove", event => {
   if (!foamDrag || foamDrag.id !== event.pointerId) return;
   setPointerRay(event);
   if (!raycaster.ray.intersectPlane(dragPlane, dragPoint)) return;
-  if (foamDrag.lift) {
-    data.qpos[foamDrag.q + 2] = Math.max(foamDrag.minZ, dragPoint.z + foamDrag.z);
-  } else {
-    data.qpos[foamDrag.q] = dragPoint.x + foamDrag.x;
-    data.qpos[foamDrag.q + 1] = dragPoint.y + foamDrag.y;
+  const {q, dof, lift, minZ, x, y, z} = foamDrag;
+  const start = new THREE.Vector3().fromArray(data.qpos, q);
+  const target = lift ? new THREE.Vector3(start.x, start.y, Math.max(minZ, dragPoint.z + z))
+    : new THREE.Vector3(dragPoint.x + x, dragPoint.y + y, start.z);
+  const delta = target.sub(start);
+  const distance = delta.length();
+  if (distance < 1e-6) return;
+  const steps = Math.min(24, Math.ceil(distance / .005));
+  delta.multiplyScalar(Math.min(.005, distance / steps) / distance);
+  let accepted = start.clone();
+  const candidate = new THREE.Vector3();
+  const baseline = foamPenetrations();
+  data.qvel.fill(0, dof, dof + 6);
+  for (let i = 0; i < steps; i++) {
+    candidate.copy(accepted).add(delta);
+    data.qpos.set(candidate.toArray(), q);
+    physics.mj_forward(model, data);
+    if (foamBlocked(baseline)) {
+      data.qpos.set(accepted.toArray(), q);
+      message("Solid contact blocks the game piece here. Try a different direction.");
+      physics.mj_forward(model, data);
+      break;
+    }
+    accepted.copy(candidate);
+
   }
-  data.qvel.fill(0, foamDrag.dof, foamDrag.dof + 6);
-  physics.mj_forward(model, data);
   syncPose();
 });
 for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
