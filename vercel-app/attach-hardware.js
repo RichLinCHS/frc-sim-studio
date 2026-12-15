@@ -1,7 +1,7 @@
 import {strToU8} from "fflate";
 import {modelDocuments} from "./model.js";
 
-export function attachHardware(files, entry, source, target, position, quaternion) {
+export function attachHardware(files, entry, source, target, position, quaternion, keepChildren = false) {
   const documents = modelDocuments(files, entry);
   const bodies = new Map();
   for (const [path, xml] of documents) {
@@ -12,6 +12,17 @@ export function attachHardware(files, entry, source, target, position, quaternio
   if (from.body.contains(to.body)) throw Error("A part cannot attach to one of its own children.");
   if (from.body.querySelector(":scope > joint, :scope > freejoint")) {
     throw Error("Fix the hardware's own joint before attaching it.");
+  }
+  if (keepChildren) {
+    const children = [...from.body.children].filter(node => node.tagName === "body");
+    if (children.length) {
+      const frame = from.body.ownerDocument.createElement("frame");
+      for (const attr of ["pos", "quat", "euler", "axisangle", "xyaxes", "zaxis"]) {
+        if (from.body.hasAttribute(attr)) frame.setAttribute(attr, from.body.getAttribute(attr));
+      }
+      from.body.before(frame);
+      frame.append(...children);
+    }
   }
   const destination = to.body.ownerDocument;
   const body = from.body.ownerDocument === destination ? from.body : destination.importNode(from.body, true);

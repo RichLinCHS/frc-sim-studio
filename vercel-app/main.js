@@ -727,7 +727,6 @@ function prepareShaftHardware(sourceFiles, sourceEntry, model) {
     return bounds.isEmpty() ? [] : [{name, id, bounds, joint:model.body_jntadr[id]}];
   });
   if (!shafts.length) return {files:sourceFiles, count:0};
-  const parents = new Set(model.body_parentid);
   const pose = new physics.MjData(model);
   let files = sourceFiles, count = 0;
   try {
@@ -736,14 +735,16 @@ function prepareShaftHardware(sourceFiles, sourceEntry, model) {
       if (!/(?:^|[^a-z])(?:wheel|pulley|sprocket|gear)(?:$|[^a-z])/i.test(name) ||
           /shaft|axle|bearing|mount|motor|guard|plate|spacer|housing|gearbox|belt|chain/i.test(name)) continue;
       const id = bodyId(name);
-      if (id <= 0 || model.body_jntnum[id] || parents.has(id)) continue;
-      const assembly = model.body_weldid[id];
-      if (shafts.some(shaft => shaft.id === assembly)) continue;
+      if (id <= 0 || model.body_jntnum[id]) continue;
+      const currentRoot = model.body_weldid[id];
+      // A URDF mate tree can put a wheel under the neighboring roller.
+      const carrier = shafts.some(shaft => shaft.id === currentRoot)
+        ? model.body_weldid[model.body_parentid[currentRoot]] : currentRoot;
       const bounds = shaftBounds(model, id);
       if (bounds.isEmpty()) continue;
       const center = bounds.getCenter(new THREE.Vector3());
       const matches = shafts.flatMap(shaft => {
-        if (model.body_weldid[model.body_parentid[shaft.id]] !== assembly) return [];
+        if (model.body_weldid[model.body_parentid[shaft.id]] !== carrier) return [];
         const relative = relativeBodyPose(pose, id, shaft.id);
         const point = center.clone().applyQuaternion(relative.orientation).add(relative.position);
         const axis = new THREE.Vector3().fromArray(model.jnt_axis, shaft.joint * 3);
@@ -754,8 +755,9 @@ function prepareShaftHardware(sourceFiles, sourceEntry, model) {
       });
       if (matches.length !== 1) continue;
       const [{shaft, relative}] = matches;
+      if (shaft.id === currentRoot) continue;
       const q = relative.orientation;
-      files = attachHardware(files, sourceEntry, name, shaft.name, relative.position.toArray(), [q.w,q.x,q.y,q.z]);
+      files = attachHardware(files, sourceEntry, name, shaft.name, relative.position.toArray(), [q.w,q.x,q.y,q.z], true);
       count++;
     }
   } finally {
