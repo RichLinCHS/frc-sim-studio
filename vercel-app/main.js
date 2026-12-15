@@ -696,7 +696,15 @@ function selectPart(name) {
   byId("collision-add").hidden = !editableParts.has(name);
   byId("mark-solid").hidden = !editableParts.has(name);
   byId("delete-part").hidden = !editableParts.has(name);
-  byId("use-as-piece").hidden = !editableParts.has(name) || id === foamBody || !["fixed", "free"].includes(partKind(id));
+  const pieceButton = byId("use-as-piece");
+  const pieceHint = byId("use-as-piece-hint");
+  const reason = id === foamBody ? "This is already the game piece. Use Move game piece to position it."
+    : !editableParts.has(name) ? "This part cannot be edited in the model file."
+    : !["fixed", "free"].includes(partKind(id)) ? "This part has a joint. Disconnect its drive and use Keep fixed if you intend to detach it."
+    : "";
+  pieceButton.disabled = !!reason;
+  pieceHint.textContent = reason;
+  pieceHint.hidden = !reason;
   byId("mark-solid").disabled = pendingCollisions.some(shape => shape.body === name && shape.markedSolid) ||
     partContacts(model, id).colliders.some(i =>
       physics.mj_id2name(model, physics.mjtObj.mjOBJ_GEOM.value, i)?.startsWith("frc_solid_"));
@@ -1540,6 +1548,13 @@ byId("edit-part").onclick = () => openPartForm(selectedPart);
 byId("cad-form").elements.part.onchange = fillPartForm;
 byId("cad-form").elements.kind.onchange = updateMotionFields;
 byId("cancel-cad").onclick = () => byId("cad-part").close();
+byId("select-named-part").onclick = () => {
+  const name = byId("cad-form").elements.part.value;
+  byId("cad-part").close();
+  setSelectionMode(true);
+  selectPart(name);
+  byId("part-selection").scrollIntoView({block:"nearest"});
+};
 byId("cad-form").onsubmit = async event => {
   event.preventDefault();
   try {
