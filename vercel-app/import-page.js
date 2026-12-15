@@ -106,8 +106,12 @@ function importEstimate(files, chosen) {
   const key = "frc-import-time-v2:" + (hash >>> 0).toString(16);
   let measured;
   try { measured = Number(localStorage.getItem(key)); } catch {}
+  const mib = [...new Set(Object.values(files))].reduce((sum, file) => sum + file.byteLength, 0) / 1048576;
+  const urdf = /\.urdf$/i.test(chosen || "");
+  const seconds = measured > 0 ? measured : 4 + mib * (urdf ? 3.7 : 1.8);
   return {
-    seconds: measured > 0 ? measured : null,
+    seconds,
+    measured: measured > 0,
     record(duration) {
       try { localStorage.setItem(key, String(measured > 0 ? measured * .4 + duration * .6 : duration)); } catch {}
     },
@@ -291,12 +295,11 @@ export function mountImportPage({open, pause, ready}) {
     timerDisplay.hidden = false;
     const updateTime = () => {
       const elapsed = (performance.now() - started) / 1000;
-      timerDisplay.textContent = "Elapsed " + readableTime(elapsed);
-      if (estimate.seconds !== null) {
-        const remaining = estimate.seconds - elapsed;
-        timerDisplay.textContent += remaining > 0 ? " · Approx. " + readableTime(remaining) + " remaining"
-          : " · Taking longer than the last import";
-      }
+      const allowance = Math.max(1, Math.min(20, estimate.seconds * .08));
+      const countdown = estimate.seconds - elapsed;
+      const remaining = countdown > 0 ? countdown : allowance - ((-countdown) % allowance);
+      const label = countdown <= 0 ? "Revised rough ETA" : estimate.measured ? "ETA" : "Rough ETA";
+      timerDisplay.textContent = "Elapsed " + readableTime(elapsed) + " · " + label + " " + readableTime(remaining);
     };
     updateTime();
     const timer = setInterval(updateTime, 500);
