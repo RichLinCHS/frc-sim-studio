@@ -12,7 +12,7 @@ import {deformableCylinders, makeDeformable} from "./deformable-parts.js";
 import {attachHardware} from "./attach-hardware.js";
 import {missingSolidShapes} from "./solid-shapes.js";
 import {designateGamePiece, importedPieceName} from "./game-piece.js";
-import {deleteClickedShape, deletePart, detachClickedShape, reframeShaft} from "./part-edit.js";
+import {deleteClickedShape, deletePart, detachClickedShape, reframeShaft, seedShaftInertia} from "./part-edit.js";
 import "./style.css";
 
 const byId = id => document.getElementById(id);
@@ -458,8 +458,9 @@ mountImportPage({
     const {imported, binary, model: compiled} = await compileInBackground(files, entry, units, progress, signal, true);
     let candidate = compiled || loadCompiled(physics, binary);
     try {
-      if (!entry || /\.urdf$/i.test(entry)) {
-        const shafts = prepareShaftHinges(imported.files, imported.entry, candidate);
+      {
+        const savedMjcf = !!entry && /\.xml$/i.test(entry);
+        const shafts = prepareShaftHinges(imported.files, imported.entry, candidate, false, savedMjcf);
         if (shafts.changed) {
           progress("Setting up " + shafts.changed + " shaft hinges along Local Y…");
           try {
@@ -474,6 +475,7 @@ mountImportPage({
             imported.notice += " Shaft setup could not compile. Imported the original joints instead.";
           }
         }
+        if (shafts.estimated) imported.notice += " Estimated mass for " + shafts.estimated + " shafts without CAD inertia.";
         if (shafts.skipped) imported.notice += " " + shafts.skipped + " shaft bodies need manual joint setup.";
       }
       progress("Drawing the model…");
@@ -629,12 +631,28 @@ byId("transmission-part").onchange = event => {
 };
 
 function shaftNames(model, parts, rollersOnly = false) {
+  const shaft = /(?:^|[^a-z])(?:shaft|axle)(?:$|[^a-z])/i;
+  const hardware = /screw|bolt|nut|mount|spacer|coupler|collar|bearing|support|retainer|loop_closure/i;
+  const isShaft = name => shaft.test(name || "") && !hardware.test(name || "");
+  const meshHints = new Map();
+  if (!rollersOnly) for (let i = 0; i < model.ngeom; i++) {
+    const id = model.geom_bodyid[i], group = model.geom_group[i];
+    if (!id || group === 3 || group === 4) continue;
+    const previous = meshHints.get(id) || {visible:0, shafts:0};
+    previous.visible++;
+    const geomName = physics.mj_id2name(model, physics.mjtObj.mjOBJ_GEOM.value, i);
+    const meshName = model.geom_type[i] === 7
+      ? physics.mj_id2name(model, physics.mjtObj.mjOBJ_MESH.value, model.geom_dataid[i]) : "";
+    if (isShaft(geomName) || isShaft(meshName)) previous.shafts++;
+    meshHints.set(id, previous);
+  }
   return [...parts.keys()].filter(name => {
-    const matches = rollersOnly ? /^(?:cad_\d+_)?(?:wheel|roller)[_ -]+shaft(?:[_ -]|$)/i.test(name) :
-      /(?:^|[_ -])(?:shaft|axle)(?:$|[_ -])/i.test(name) && !/(?:screw|bolt|nut|mount|spacer|coupler|collar|bearing|support|retainer|loop_closure)/i.test(name);
-    if (!matches) return false;
     const id = physics.mj_name2id(model, physics.mjtObj.mjOBJ_BODY.value, name);
-    return id > 0 && (!model.body_jntnum[id] ||
+    if (id <= 0 || hardware.test(name)) return false;
+    const hint = meshHints.get(id);
+    const matches = rollersOnly ? /^(?:cad_\d+_)?(?:wheel|roller)[_ -]+shaft(?:[_ -]|$)/i.test(name) :
+      isShaft(name) || (hint?.visible === 1 && hint.shafts === 1);
+    return matches && (!model.body_jntnum[id] ||
       (model.body_jntnum[id] === 1 && model.jnt_type[model.body_jntadr[id]] === 3));
   });
 }
@@ -659,17 +677,18 @@ function shaftBounds(model, body) {
   return bounds;
 }
 
-function prepareShaftHinges(sourceFiles, sourceEntry, model, rollersOnly = false) {
+function prepareShaftHinges(sourceFiles, sourceEntry, model, rollersOnly = false, preserveJoints = false) {
   const parts = jointEditParts(sourceFiles, sourceEntry);
-  let next = sourceFiles, changed = 0, skipped = 0;
+  let next = sourceFiles, changed = 0, skipped = 0, estimated = 0;
   for (const name of shaftNames(model, parts, rollersOnly)) {
     const id = physics.mj_name2id(model, physics.mjtObj.mjOBJ_BODY.value, name);
     const current = model.body_jntnum[id] ? "hinge" : "fixed";
+    if (preserveJoints && current === "hinge") continue;
     const joint = model.body_jntadr[id];
     const axis = current === "hinge" ? new THREE.Vector3().fromArray(model.jnt_axis, joint * 3) : new THREE.Vector3();
     if (current === "hinge" && axis.distanceToSquared(new THREE.Vector3(0, 1, 0)) < 1e-10) continue;
     const bounds = shaftBounds(model, id);
-    if (bounds.isEmpty() || (current === "fixed" && model.body_mass[id] <= 0)) { skipped++; continue; }
+    if (bounds.isEmpty()) { skipped++; continue; }
     const spans = bounds.getSize(new THREE.Vector3());
     if (current === "fixed") axis.setComponent(spans.x > spans.y && spans.x > spans.z ? 0 : spans.z > spans.y ? 2 : 1, 1);
     const rotate = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis.normalize());
@@ -691,13 +710,22 @@ function prepareShaftHinges(sourceFiles, sourceEntry, model, rollersOnly = false
           inertiaQuaternion: tuple(inverse.clone().multiply(quaternion(model.body_iquat, id * 4)))
         });
       }
+      if (current === "fixed" && model.body_mass[id] <= 0) {
+        const [width, depth, length] = spans.toArray().sort((a, b) => a - b).map(x => Math.max(x, .001));
+        const radius = (width + depth) / 4;
+        const estimate = Math.max(.005, Math.PI * radius ** 2 * length * 7850);
+        const lateral = estimate * (3 * radius ** 2 + length ** 2) / 12;
+        revised = seedShaftInertia(revised, sourceEntry, name, estimate, pivot,
+          [lateral, estimate * radius ** 2 / 2, lateral]);
+        estimated++;
+      }
       next = setJoint(revised, sourceEntry, name, current, "hinge", "0 1 0", pivot.join(" "), mass);
       changed++;
     } catch {
       skipped++;
     }
   }
-  return {files:next, changed, skipped};
+  return {files:next, changed, skipped, estimated};
 }
 
 byId("set-shaft-hinges").onclick = async () => {

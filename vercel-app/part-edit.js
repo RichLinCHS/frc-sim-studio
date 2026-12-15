@@ -148,3 +148,14 @@ export function detachClickedShape(files, entry, selection, pose) {
   }
   return {name, files:saveDocuments(files, documents, new Set([path, entry]))};
 }
+
+export function seedShaftInertia(files, entry, name, mass, center, diagonal) {
+  const documents = modelDocuments(files, entry);
+  const {body, path} = locateBody(documents, name);
+  const inertial = body.querySelector(":scope > inertial") || body.appendChild(body.ownerDocument.createElement("inertial"));
+  for (const key of [...orientations, "fullinertia"]) inertial.removeAttribute(key);
+  inertial.setAttribute("mass", mass);
+  inertial.setAttribute("pos", center.join(" "));
+  inertial.setAttribute("diaginertia", diagonal.join(" "));
+  return saveDocuments(files, documents, [path]);
+}
