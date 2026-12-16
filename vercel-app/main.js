@@ -2,7 +2,7 @@ import {compileImport} from "./import-pipeline.js";
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {strFromU8, strToU8} from "fflate";
-import {loadEngine, compile, loadCompiled, saveZip, changeRatio, addKraken, renameMotor, retargetMotor, modelDocuments, motorRenames} from "./model.js";
+import {loadEngine, compile, loadCompiled, saveZip, changeRatio, addKraken, deleteMotor, disabledAutoMotors, renameMotor, retargetMotor, modelDocuments, motorRenames} from "./model.js";
 import {changeCompliance, contactProfiles, partContacts} from "./compliance.js";
 import {prepareUrdf, jointEditParts, setJoint} from "./cad.js";
 import {mountImportPage} from "./import-page.js";
@@ -544,6 +544,7 @@ mountImportPage({
   ready: () => !!physics,
   pause,
   async open(files, entry, units, label, progress, signal) {
+    const autoMotors = byId("auto-intake-motors").checked;
     const savedMjcf = !!entry && /\.xml$/i.test(entry);
     const mounted = savedMjcf ? stabilizeIntakeFixtures(files, entry) : {files, count:0};
     let result;
@@ -587,20 +588,30 @@ mountImportPage({
       const fixtures = savedMjcf ? {files:filesWithContacts, count:0}
         : stabilizeIntakeFixtures(filesWithContacts, imported.entry);
       const hardware = prepareShaftHardware(fixtures.files, imported.entry, candidate);
-      if (hardware.count || fixtures.count || needsContacts) {
-        progress("Applying contacts, shaft attachments, and mounting hardware…");
+      const drives = autoMotors
+        ? prepareIntakeDrives(hardware.files, imported.entry, candidate) : {files:hardware.files, notice:""};
+      if (hardware.count || fixtures.count || needsContacts || drives.notice) {
+        progress("Applying contacts, shaft attachments, and detected motors…");
         try {
-          const rebuilt = await compileInBackground(hardware.files, imported.entry, units, progress, signal);
+          let rebuilt, motorNotice = drives.notice;
+          try {
+            rebuilt = await compileInBackground(drives.files, imported.entry, units, progress, signal);
+          } catch (error) {
+            if (!drives.notice || signal.aborted || !(hardware.count || fixtures.count || needsContacts)) throw error;
+            rebuilt = await compileInBackground(hardware.files, imported.entry, units, progress, signal);
+            motorNotice = " Automatic motor setup did not compile. The mounting repairs were applied.";
+          }
           const replacement = rebuilt.model || loadCompiled(physics, rebuilt.binary);
           candidate.delete();
           candidate = replacement;
           imported.files = rebuilt.imported.files;
           if (needsContacts) imported.notice += contactNotice;
+          imported.notice += motorNotice;
           if (hardware.count) imported.notice += " Attached " + hardware.count + " parts to matching shafts.";
           if (fixtures.count) imported.notice += " Fixed " + fixtures.count + " parts with fixture, chain, or sprocket mounting repairs.";
         } catch (error) {
           if (signal.aborted) throw error;
-          if (needsContacts && (hardware.count || fixtures.count)) {
+          if (needsContacts && (hardware.count || fixtures.count || drives.notice)) {
             const fallback = await compileInBackground(contactModel.files, imported.entry, units, progress, signal);
             const replacement = fallback.model || loadCompiled(physics, fallback.binary);
             candidate.delete();
@@ -608,8 +619,9 @@ mountImportPage({
             imported.files = fallback.imported.files;
             imported.notice += contactNotice;
           }
-          if (!hardware.count && !fixtures.count) throw error;
-          imported.notice += " Automatic shaft attachment could not compile. Use Attach to shaft or parent.";
+          if (!hardware.count && !fixtures.count && !drives.notice) throw error;
+          if (drives.notice) imported.notice += " Automatic motor or attachment setup could not compile. Use Motor controls to set up the drive.";
+          else imported.notice += " Automatic shaft attachment could not compile. Use Attach to shaft or parent.";
         }
       }
       progress("Drawing the model…");
@@ -879,6 +891,69 @@ function shaftBounds(model, body) {
   return bounds;
 }
 
+function prepareIntakeDrives(files, entry, model) {
+  const unchanged = {files, notice:""};
+  const bodies = new Set(jointEditParts(files, entry).keys());
+  const intakeBodies = ["intake_plate", "l_m_mount", "left_pully_shaft", "left_pivot_shaft",
+    "kraken_x60_brushless_motor", "kraken_x60_brushless_motor_1", "kraken_x60_brushless_motor_2",
+    "maxplanetary_input_slice", "maxplanetary_input_slice_1"];
+  if (!intakeBodies.every(name => bodies.has(name))) return unchanged;
+
+  const rollerPrefix = "wheel_shaft_1_2__hex__30_375_in_";
+  const rollerBodies = ["", "_1", "_2", "_3", "_4"].map(suffix => rollerPrefix + suffix);
+  if (!rollerBodies.every(name => bodies.has(name))) return unchanged;
+
+  const pivot = "pivot";
+  const rollerDrive = "left_pully_shaft_joint";
+  const rollers = rollerBodies.map(name => name + "_joint");
+  const IDs = new Map([pivot, rollerDrive, ...rollers].map(name =>
+    [name, physics.mj_name2id(model, physics.mjtObj.mjOBJ_JOINT.value, name)]));
+  if ([...IDs.values()].some(id => !isDriveHinge(id, model))) return unchanged;
+  const pivotBody = physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, model.jnt_bodyid[IDs.get(pivot)]);
+  if (pivotBody !== "intake_plate") return unchanged;
+
+  const documents = modelDocuments(files, entry);
+  const motorJoints = new Set(), occupied = new Set(), namedMotors = disabledAutoMotors(documents.get(entry));
+  for (const xml of documents.values()) {
+    for (const motor of xml.querySelectorAll("actuator > *")) {
+      motorJoints.add(motor.getAttribute("joint"));
+      namedMotors.add(motor.getAttribute("name"));
+    }
+    for (const relation of xml.querySelectorAll("equality > joint")) {
+      occupied.add(relation.getAttribute("joint1"));
+      occupied.add(relation.getAttribute("joint2"));
+    }
+  }
+  let next = files, notice = "";
+  const pivotMotors = ["Pivot_Kraken_1", "Pivot_Kraken_4"];
+  if (!motorJoints.has(pivot) && !occupied.has(pivot) && pivotMotors.every(name => !namedMotors.has(name))) {
+    for (const name of pivotMotors) next = addKraken(next, entry, pivot, name, 25, 40);
+    notice += " Added two pivot Krakens at 25:1.";
+  }
+  const motorName = "Roller_Kraken_3";
+  if (!namedMotors.has(motorName) && [rollerDrive, ...rollers].every(name => !motorJoints.has(name) && !occupied.has(name))) {
+    const kinematics = new physics.MjData(model);
+    try {
+      physics.mj_kinematics(model, kinematics);
+      const axis = name => new THREE.Vector3().fromArray(kinematics.xaxis, IDs.get(name) * 3);
+      const shaftsAligned = rollers.every(name => Math.abs(axis(rollerDrive).dot(axis(name))) > .99);
+      if (shaftsAligned) {
+        next = addKraken(next, entry, rollerDrive, motorName, 46 / 16, 40);
+        const [inputRoller, , frontRoller] = rollers;
+        next = changeRatio(next, entry, rollerDrive, inputRoller, "1:1", axis(rollerDrive).dot(axis(inputRoller)) < 0);
+        for (const name of rollers.slice(1)) {
+          const oppositeAxes = axis(inputRoller).dot(axis(name)) < 0;
+          next = changeRatio(next, entry, inputRoller, name, "1:1", oppositeAxes !== (name === frontRoller));
+        }
+        notice += " Added the roller Kraken with the 16:46 reduction and roller transmission.";
+      }
+    } finally {
+      kinematics.delete();
+    }
+  }
+  return {files:next, notice};
+}
+
 function prepareShaftHardware(sourceFiles, sourceEntry, model) {
   const parts = jointEditParts(sourceFiles, sourceEntry);
   const bodyId = name => physics.mj_name2id(model, physics.mjtObj.mjOBJ_BODY.value, name);
@@ -1126,6 +1201,9 @@ function selectPart(name, shape = null, joint = null) {
   const summary = byId("part-selection-summary");
   summary.hidden = selectedParts.size < 2;
   summary.textContent = selectedParts.size + " parts selected. Attachment can apply to the group.";
+  const viewportCount = byId("viewport-selection-count");
+  viewportCount.hidden = !selectedParts.size;
+  viewportCount.textContent = selectedParts.size + (selectedParts.size === 1 ? " selected part" : " selected parts");
   const section = byId("part-selection");
   section.hidden = !selectedPart;
   if (!selectedPart) return;
@@ -1545,6 +1623,7 @@ function setSelectionMode(enabled) {
   if (orbit) orbit.enabled = !enabled && !foamMode;
   if (!enabled) {
     beltDriver = null;
+    viewport.classList.remove("picking-belt");
     byId("pick-belt").textContent = "Pick belt pulleys";
     byId("belt-pick-status").hidden = true;
   }
@@ -2029,6 +2108,7 @@ byId("pick-belt").onclick = () => {
   }
   setSelectionMode(true);
   beltDriver = "";
+  viewport.classList.add("picking-belt");
   byId("pick-belt").textContent = "Cancel belt selection";
   const status = byId("belt-pick-status");
   status.hidden = false;
@@ -2089,10 +2169,17 @@ function fillPartForm() {
   updateMotionFields();
 }
 
+function selectedBodyNames() {
+  return [...new Set([...selectedParts.values()].map(item => item.name))];
+}
+
 function openPartForm(name) {
   const form = byId("cad-form");
   if ([...form.elements.part.options].some(option => option.value === name)) form.elements.part.value = name;
   fillPartForm();
+  const group = selectedBodyNames().length > 1;
+  byId("motion-group-option").hidden = !group;
+  form.elements.group.checked = group;
   byId("cad-error").textContent = "";
   byId("cad-part").showModal();
 }
@@ -2102,7 +2189,9 @@ byId("pick-parts").onclick = () => {
   if (model) setSelectionMode(!selectMode);
 };
 viewport.addEventListener("pointerdown", event => {
-  if (selectMode) pointerStart = {id: event.pointerId, x: event.clientX, y: event.clientY};
+  if (selectMode && !event.target.closest("#joint-markers button")) {
+    pointerStart = {id: event.pointerId, x: event.clientX, y: event.clientY};
+  }
 });
 viewport.addEventListener("pointerup", pickPart);
 viewport.addEventListener("pointercancel", () => { pointerStart = null; });
@@ -2172,12 +2261,22 @@ byId("cad-form").onsubmit = async event => {
   try {
     const e = event.currentTarget.elements;
     const name = e.part.value, kind = e.kind.value;
-    const next = setJoint(files, entry, name, partKind(partId(name)), kind,
-      e.axis.value, e.pivot.value, Number(e.mass.value));
+    const names = e.group.checked ? selectedBodyNames() : [name];
+    let next = files;
+    for (const body of names) {
+      const id = partId(body);
+      const joint = model.body_jntadr[id];
+      const pivot = !e.group.checked ? e.pivot.value : joint >= 0
+        ? model.jnt_pos.slice(joint * 3, joint * 3 + 3).join(" ") : "0 0 0";
+      const proxy = editableParts.get(body)?.body.querySelector(':scope > geom[type="box"][mass]');
+      const mass = e.group.checked ? Number(proxy?.getAttribute("mass")) : Number(e.mass.value);
+      try { next = setJoint(next, entry, body, partKind(id), kind, e.axis.value, pivot, mass); }
+      catch (error) { throw Error(body + ". " + error.message); }
+    }
     byId("cad-part").close();
     if (await rebuildProject(next, "Updating part motion")) {
       selectPart(name);
-      message("Part motion applied. Press Run to test.");
+      message(names.length > 1 ? "Motion applied to " + names.length + " bodies." : "Part motion applied. Press Run to test.");
     } else {
       byId("cad-part").showModal();
     }
@@ -2208,6 +2307,18 @@ function openRenameMotor(name, joint, gear) {
   byId("rename-motor").showModal();
 }
 byId("cancel-motor-rename").onclick = () => byId("rename-motor").close();
+byId("delete-motor").onclick = async () => {
+  const dialog = byId("rename-motor");
+  try {
+    const next = deleteMotor(files, entry, motorToRename);
+    dialog.close();
+    if (await rebuildProject(next, "Deleting the motor")) message("Motor deleted.");
+    else dialog.showModal();
+  } catch (error) {
+    if (!dialog.open) dialog.showModal();
+    byId("rename-motor-error").textContent = error.message || String(error);
+  }
+};
 byId("rename-motor-form").onsubmit = async event => {
   event.preventDefault();
   const dialog = byId("rename-motor");
@@ -2226,10 +2337,17 @@ byId("rename-motor-form").onsubmit = async event => {
   }
 };
 
+function selectedDriveJoints() {
+  return [...new Set(selectedBodyNames().map(drivingHinge).filter(Boolean))];
+}
+
 function openMotorForm(shaft, source) {
   byId("motor-error").textContent = "";
   const controls = byId("motor-form").elements;
-  controls.shaft.value = "";
+  const joints = selectedDriveJoints();
+  byId("motor-group-option").hidden = joints.length < 2;
+  controls.group.checked = joints.length > 1;
+  controls.shaft.value = shaft || joints[0] || "";
   controls.reduction.value = "";
   controls.limit.value = "";
   controls.source.value = [...controls.source.options].some(option => option.value === source)
@@ -2257,9 +2375,28 @@ byId("motor-form").onsubmit = async event => {
   event.preventDefault();
   try {
     const e = event.currentTarget.elements;
-    const next = addKraken(files, entry, e.shaft.value, e.name.value, Number(e.reduction.value), e.limit.value ? Number(e.limit.value) : 40);
+    let next = addKraken(files, entry, e.shaft.value, e.name.value, Number(e.reduction.value), e.limit.value ? Number(e.limit.value) : 40);
+    const driven = e.group.checked ? selectedDriveJoints().filter(name => name !== e.shaft.value) : [];
+    if (driven.length) {
+      const xml = modelDocuments(files, entry);
+      for (const document of xml.values()) {
+        for (const relation of document.querySelectorAll("equality > joint[joint1]")) {
+          if (driven.includes(relation.getAttribute("joint1"))) {
+            throw Error(relation.getAttribute("joint1") + " already has a transmission. Choose it as the powered joint or clear the group option.");
+          }
+        }
+      }
+      const id = name => physics.mj_name2id(model, physics.mjtObj.mjOBJ_JOINT.value, name);
+      const axis = name => new THREE.Vector3().fromArray(data.xaxis, id(name) * 3);
+      for (const name of driven) {
+        next = changeRatio(next, entry, e.shaft.value, name, "1:1", axis(e.shaft.value).dot(axis(name)) < -.99);
+      }
+    }
     byId("motor").close();
-    if (await rebuildProject(next, "Adding a Kraken motor")) message("Motor added. Set its voltage and press Run.");
+    if (await rebuildProject(next, "Adding a Kraken motor")) {
+      message(driven.length ? "One Kraken now drives " + (driven.length + 1) + " linked hinges."
+        : "Motor added. Set its voltage and press Run.");
+    }
     else byId("motor").showModal();
   } catch (error) {
     if (!byId("motor").open) byId("motor").showModal();

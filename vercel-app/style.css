@@ -72,3 +72,6 @@ dialog::backdrop{background:#080c15bf}.section-head{display:flex;justify-content
 
 #piece-positioning[hidden]{display:none}
 .control button[aria-pressed=true]{border-color:var(--mint);color:var(--mint)}
+
+#canvas.picking:not(.picking-belt) #joint-markers button{pointer-events:none}
+#viewport-selection-count{color:var(--mint)}

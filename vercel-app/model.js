@@ -144,6 +144,40 @@ export function retargetMotor(files, entry, name, joint, gear) {
   throw Error("Could not find a motor with an explicit joint in the project XML.");
 }
 
+export function disabledAutoMotors(xml) {
+  const record = xml.querySelector('custom > text[name="frc_disabled_auto_motors"]');
+  try { return new Set(JSON.parse(record?.getAttribute("data") || "[]")); }
+  catch { return new Set(); }
+}
+
+export function deleteMotor(files, entry, name) {
+  const documents = modelDocuments(files, entry);
+  const changed = new Set();
+  for (const [path, xml] of documents) {
+    const references = [...xml.querySelectorAll("[actuator], [actuator1], [actuator2], [objtype=actuator], [reftype=actuator], key[ctrl], key[act]")];
+    if (references.some(node => node.tagName === "key" || ["actuator", "actuator1", "actuator2", "objname", "refname"]
+      .some(attr => node.getAttribute(attr) === name))) {
+      throw Error("This motor is used by a sensor, constraint, or keyframe. Remove that reference first.");
+    }
+    const motor = [...xml.querySelectorAll("actuator > [name]")].find(node => node.getAttribute("name") === name);
+    if (motor) { motor.remove(); changed.add(path); }
+  }
+  if (!changed.size) throw Error("Could not find that motor in the project XML.");
+  const xml = documents.get(entry);
+  const disabled = disabledAutoMotors(xml);
+  disabled.add(name);
+  for (const [original, current] of motorRenames(xml)) if (current === name) disabled.add(original);
+  const root = xml.documentElement;
+  const custom = root.querySelector(":scope > custom") || root.appendChild(xml.createElement("custom"));
+  const record = custom.querySelector('text[name="frc_disabled_auto_motors"]') || custom.appendChild(xml.createElement("text"));
+  record.setAttribute("name", "frc_disabled_auto_motors");
+  record.setAttribute("data", JSON.stringify([...disabled]));
+  changed.add(entry);
+  const next = {...files}, writer = new XMLSerializer();
+  for (const path of changed) next[path] = strToU8(writer.serializeToString(documents.get(path)));
+  return next;
+}
+
 export function renameMotor(files, entry, before, after) {
   if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(after)) throw Error("Start the name with a letter and use only letters, numbers, or underscores.");
   const documents = modelDocuments(files, entry);

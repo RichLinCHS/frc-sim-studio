@@ -3,7 +3,7 @@
 <body><header><strong>FRC Sim Studio</strong><div><button id="starter">Starter model</button><button id="open-project">Import files</button><button id="save">Save MuJoCo ZIP</button></div></header>
 <p id="startup-error" role="alert" hidden style="margin:16px;padding:12px;color:#ffb5a8;background:#182438"></p>
 <main id="studio-page"><h1 id="title">Single roller</h1><div class="layout"><section class="panel view">
-<div id="canvas"><div id="joint-markers" hidden></div></div><div class="transport"><button id="run" class="primary">Run</button><button id="reset">Reset</button><button id="drag-parts" type="button" aria-pressed="false">Drag parts</button><button id="pick-parts" type="button" aria-pressed="false">Select parts</button><label class="joint-toggle"><input id="show-joints" type="checkbox"> Joint labels</label><label class="joint-toggle"><input id="solid-view" type="checkbox"> Solid view</label><button id="add-foam" type="button" hidden>Add foam roller</button><button id="drag-foam" type="button" hidden aria-pressed="false">Move game piece</button><span id="time">0.00 s</span></div><div id="piece-force-controls" class="transport" hidden>
+<div id="canvas"><div id="joint-markers" hidden></div></div><div class="transport"><button id="run" class="primary">Run</button><button id="reset">Reset</button><button id="drag-parts" type="button" aria-pressed="false">Drag parts</button><button id="pick-parts" type="button" aria-pressed="false">Select parts</button><label class="joint-toggle"><input id="show-joints" type="checkbox"> Joint labels</label><label class="joint-toggle"><input id="solid-view" type="checkbox"> Solid view</label><button id="add-foam" type="button" hidden>Add foam roller</button><button id="drag-foam" type="button" hidden aria-pressed="false">Move game piece</button><span id="viewport-selection-count" role="status" hidden></span><span id="time">0.00 s</span></div><div id="piece-force-controls" class="transport" hidden>
 <label>Guide force direction <select id="piece-force-axis"><option value="2">+Y</option><option value="-2">−Y</option><option value="1">+X</option><option value="-1">−X</option><option value="3">Up</option><option value="-3">Down</option></select></label>
 <label>Game piece force <input id="piece-force" type="range" min="0" max="15" value="0" step=".1"></label>
 <output id="piece-force-value" for="piece-force">0 N</output></div>
@@ -69,7 +69,7 @@
 <div id="dependency-heading" hidden><h3>Required files</h3></div>
 <p id="dependency-summary" role="status" aria-live="polite"></p>
 <ul id="dependency-list" aria-label="Missing files" hidden></ul>
-      <div class="import-actions"><button id="import-run" class="primary" type="button" disabled>Open in simulator</button><button id="cancel-import" type="button" hidden>Cancel import</button></div>
+      <div class="import-actions"><label class="inline"><input id="auto-intake-motors" type="checkbox" checked> Auto-configure recognized intake motors</label><button id="import-run" class="primary" type="button" disabled>Open in simulator</button><button id="cancel-import" type="button" hidden>Cancel import</button></div>
       <p id="import-status" role="status" aria-live="polite"></p><p id="import-time" hidden></p>
     </section>
   </div>
@@ -87,7 +87,7 @@
 </div></div>
 <p id="joint-transmission-error" role="alert"></p>
 <div><button id="cancel-joint-transmission" type="button">Cancel</button> <button class="primary" id="save-joint-transmission">Save setup</button></div>
-</form></dialog><dialog id="motor"><form id="motor-form"><h2>Add Kraken X60</h2><label>Motor<select name="source" required></select></label><label>Powered joint<select name="shaft" required></select></label><label>Motor name<input name="name" value="Kraken_new" required></label><label>Motor turns per shaft turn<input name="reduction" type="number" min=".001" step="any" required></label><label>Motor current limit (A, optional)<input name="limit" type="number" min=".1" max="366" step="any" placeholder="40"></label><p id="motor-error" role="alert"></p><div><button type="button" id="cancel-motor">Cancel</button> <button class="primary">Add motor</button></div></form></dialog><dialog id="detach-piece-dialog"><form id="detach-piece-form">
+</form></dialog><dialog id="motor"><form id="motor-form"><h2>Add Kraken X60</h2><label>Motor<select name="source" required></select></label><label>Powered joint<select name="shaft" required></select></label><label>Motor name<input name="name" value="Kraken_new" required></label><label>Motor turns per shaft turn<input name="reduction" type="number" min=".001" step="any" required></label><label>Motor current limit (A, optional)<input name="limit" type="number" min=".1" max="366" step="any" placeholder="40"></label><label id="motor-group-option" class="inline" hidden><input name="group" type="checkbox"> Drive the selected hinges together at 1:1</label><p id="motor-error" role="alert"></p><div><button type="button" id="cancel-motor">Cancel</button> <button class="primary">Add motor</button></div></form></dialog><dialog id="detach-piece-dialog"><form id="detach-piece-form">
 <h2>Detach this part?</h2>
 <p>This removes the part’s current joint and makes it a free game piece. Motor and transmission links prevent detaching.</p>
 <p id="detach-piece-error" role="alert"></p>
@@ -98,14 +98,14 @@
 <div><button id="cancel-delete-part" type="button">Cancel</button> <button class="primary">Delete from project</button></div>
 </form></dialog><dialog id="rename-motor"><form id="rename-motor-form">
 <h2 id="motor-edit-heading">Edit motor</h2><label>Motor name<input name="name" required></label><div id="motor-drive-edit" hidden><label>Powered joint<select name="joint" required></select></label><label>Motor turns per joint turn<input name="gear" type="number" step="any" required></label></div>
-<p id="rename-motor-error" role="alert"></p>
+<button id="delete-motor" type="button">Delete motor</button><p id="rename-motor-error" role="alert"></p>
 <div><button type="button" id="cancel-motor-rename">Cancel</button> <button class="primary">Save changes</button></div>
 </form></dialog><dialog id="named-parts"><h2>Select parts by name</h2>
 <label>Filter parts <input id="named-part-filter" type="search"></label>
 <div id="named-part-options" style="max-height:50vh;overflow:auto"></div>
 <button id="close-named-parts" class="primary" type="button">Done</button>
 </dialog><dialog id="cad-part"><form id="cad-form">
-<h2>Set part motion</h2>
+<h2>Set part motion</h2><label id="motion-group-option" class="inline" hidden><input name="group" type="checkbox"> Apply the motion type and local axis to all selected bodies. Each keeps its own pivot.</label>
 <label>Part<select name="part" required></select></label>
 <label>Motion<select name="kind"><option value="hinge">Rotate (hinge)</option><option value="slide">Slide</option><option value="free">Free fall</option><option value="fixed">Fixed</option></select></label>
 <div id="motion-axis-presets" role="group" aria-label="Local motion axis"><button type="button" data-axis="1 0 0">Local X</button> <button type="button" data-axis="0 1 0">Local Y</button> <button type="button" data-axis="0 0 1">Local Z</button></div><label>Custom local axis X Y Z<input name="axis" value="1 0 0" required></label>
