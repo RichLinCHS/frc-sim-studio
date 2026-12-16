@@ -1,4 +1,4 @@
-import {makeBeltMarkers, saveBeltMotion, stepWithBeltTraction, updateBeltMarkers} from "./belt-motion.js";
+import {buildBeltSurfaces, saveBeltMotion, stepWithBeltTraction, updateBeltSurfaces} from "./belt-motion.js";
 import {compileImport} from "./import-pipeline.js";
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
@@ -228,28 +228,14 @@ function showFlexDeformation(vertices) {
   if (display.textContent !== text) display.textContent = text;
 }
 
-const beltMarkers = new THREE.Group();
-world.add(beltMarkers);
 let visibleBelts = [];
-
-function rebuildBeltMarkers() {
-  for (const marker of beltMarkers.children) {
-    marker.geometry.dispose();
-    marker.material.map.dispose();
-    marker.material.dispose();
-  }
-  visibleBelts = makeBeltMarkers(physics, model, files[entry], beltMarkers);
-  applyBeltSurfaceVisibility();
-}
-
-function applyBeltSurfaceVisibility() {
-  const bodies = new Set(visibleBelts.map(belt => belt.body).filter(id => id >= 0));
-  for (const item of drawn) if (bodies.has(item.body) && model.geom_group[item.i] !== 3) item.object.material.visible = false;
+function rebuildBeltSurfaces() {
+  visibleBelts = buildBeltSurfaces(physics, model, files[entry], drawn);
 }
 
 function syncPose() {
   needsRender = true;
-  updateBeltMarkers(visibleBelts, model, data);
+  updateBeltSurfaces(visibleBelts, model, data);
   const positions = data.geom_xpos;
   const matrices = data.geom_xmat;
   for (const {i, object} of drawn) {
@@ -439,7 +425,7 @@ byId("solid-view").onchange = event => {
   if (!model) return;
   clearObjects();
   makeObjects();
-  applyBeltSurfaceVisibility();
+  rebuildBeltSurfaces();
   syncPose();
   selectPart(selectedPart, clickedShape);
   message(event.target.checked ? "Solid view includes hidden and collision geometry from the model." : "");
@@ -478,7 +464,7 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false, compil
   carry = 0;
   physics.mj_forward(model, data);
   makeObjects();
-  rebuildBeltMarkers();
+  rebuildBeltSurfaces();
   captureFlexRestPose();
   syncPose();
   if (!preserveCamera) {

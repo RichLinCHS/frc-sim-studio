@@ -22,8 +22,7 @@ export function saveBeltMotion(files, entry, driver, driven, diameter, body) {
   return {...files, [entry]:strToU8(new XMLSerializer().serializeToString(xml))};
 }
 
-export function makeBeltMarkers(engine, model, bytes, group) {
-  group.clear();
+export function buildBeltSurfaces(engine, model, bytes, drawn) {
   const xml = new DOMParser().parseFromString(strFromU8(bytes), "application/xml");
   const jointId = name => engine.mj_name2id(model, engine.mjtObj.mjOBJ_JOINT.value, name);
   const relations = [...xml.querySelectorAll("equality > joint[joint2]")];
@@ -32,92 +31,81 @@ export function makeBeltMarkers(engine, model, bytes, group) {
     const relation = relations.find(node =>
       node.getAttribute("joint1") === config.driven && node.getAttribute("joint2") === config.driver);
     const ratio = Number(relation?.getAttribute("polycoef")?.trim().split(/\s+/)[1]);
-    if (driver < 0 || driven < 0 || !Number.isFinite(ratio) || !ratio || !(config.radius > 0)) return [];
     const body = config.body ? engine.mj_name2id(model, engine.mjtObj.mjOBJ_BODY.value, config.body) : -1;
-    const surface = new THREE.BufferGeometry();
-    surface.setAttribute("position", new THREE.BufferAttribute(new Float32Array(97 * 6), 3));
-    surface.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(97 * 4), 2));
-    const triangles = [];
-    for (let i = 0; i < 192; i += 2) triangles.push(i,i+1,i+2,i+1,i+3,i+2);
-    surface.setIndex(triangles);
-    const texture = new THREE.DataTexture(new Uint8Array([
-      48,51,54,255, 48,51,54,255, 66,69,72,255, 66,69,72,255,
-      103,106,109,255, 89,92,95,255, 58,61,64,255, 48,51,54,255
-    ]), 8, 1);
-    texture.wrapS = THREE.RepeatWrapping;
-    texture.magFilter = THREE.LinearFilter;
-    texture.needsUpdate = true;
-    const mesh = new THREE.Mesh(surface, new THREE.MeshBasicMaterial({map:texture, side:THREE.DoubleSide}));
-    mesh.frustumCulled = false;
-    group.add(mesh);
+    if (driver < 0 || driven < 0 || body < 1 || !Number.isFinite(ratio) || !ratio || !(config.radius > 0)) return [];
+    const belongs = id => {
+      while (id > 0 && id !== body && !model.body_jntnum[id]) id = model.body_parentid[id];
+      return id === body;
+    };
+    const uniforms = {
+      beltA:{value:new THREE.Vector3()}, beltU:{value:new THREE.Vector3()}, beltV:{value:new THREE.Vector3()},
+      beltSpan:{value:0}, beltPhase:{value:0}, beltActive:{value:0}
+    };
+    for (const item of drawn) {
+      if (belongs(item.body) && model.geom_group[item.i] !== 3) animateMaterial(item.object.material, uniforms);
+    }
     const colliders = [];
     for (let i = 0; i < model.ngeom; i++) {
-      if (model.geom_bodyid[i] !== body || !(model.geom_contype[i] || model.geom_conaffinity[i])) continue;
+      if (!belongs(model.geom_bodyid[i]) || !(model.geom_contype[i] || model.geom_conaffinity[i])) continue;
       colliders.push(i);
       model.geom_contype[i] = 8;
       model.geom_conaffinity[i] = 1;
       model.geom_condim[i] = 1;
       model.geom_priority[i] = Math.max(6, model.geom_priority[i]);
     }
-    return [{driver, driven, ratio, body, radius:config.radius, mesh, colliders, path:null}];
+    return [{driver, driven, ratio, body, radius:config.radius, uniforms, colliders, path:null}];
   });
 }
 
-const point = new THREE.Vector3();
+function animateMaterial(material, uniforms) {
+  material.customProgramCacheKey = () => "frc-cad-belt";
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = "varying vec3 vBeltPoint;\n" + shader.vertexShader.replace("#include <project_vertex>",
+      "#include <project_vertex>\nvBeltPoint = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    shader.fragmentShader = `
+      varying vec3 vBeltPoint;
+      uniform vec3 beltA, beltU, beltV;
+      uniform float beltSpan, beltPhase, beltActive;
+    ` + shader.fragmentShader.replace("#include <color_fragment>", `
+      #include <color_fragment>
+      vec3 offset = vBeltPoint - beltA;
+      float x = dot(offset, beltU);
+      float y = dot(offset, beltV);
+      float track = y >= 0.0 ? x : 2.0 * beltSpan - x;
+      float rib = cos(6.2831853 * (track - beltPhase) / 0.008);
+      diffuseColor.rgb *= 1.0 - beltActive * (0.12 + 0.10 * rib);
+    `);
+  };
+  material.needsUpdate = true;
+}
 
-export function updateBeltMarkers(belts, model, data) {
+export function updateBeltSurfaces(belts, model, data) {
   for (const belt of belts) {
-    const {driver, driven, ratio, body, radius:r1, mesh} = belt;
+    const {driver, driven, ratio, body, radius, uniforms} = belt;
     const a = new THREE.Vector3().fromArray(data.xanchor, driver * 3);
     const b = new THREE.Vector3().fromArray(data.xanchor, driven * 3);
     const axis = new THREE.Vector3().fromArray(data.xaxis, driver * 3);
     const alignment = axis.dot(new THREE.Vector3().fromArray(data.xaxis, driven * 3));
-    const sign = Math.sign(ratio * alignment);
-    const r2 = r1 / Math.abs(ratio);
-    const plane = body >= 0 ? new THREE.Vector3().fromArray(data.xpos, body * 3) : a.clone().lerp(b, .5);
+    const plane = new THREE.Vector3().fromArray(data.xpos, body * 3);
     a.addScaledVector(axis, plane.clone().sub(a).dot(axis));
-    b.addScaledVector(axis, plane.clone().sub(b).dot(axis));
-    const u = b.clone().sub(a), distance = u.length();
-    const k = (r1 - sign * r2) / distance;
-    mesh.visible = Math.abs(alignment) > .98 && distance > r1 + r2 && Math.abs(k) < 1;
-    if (!mesh.visible) { belt.path = null; continue; }
-    u.divideScalar(distance);
+    b.addScaledVector(axis, plane.sub(b).dot(axis));
+    const u = b.sub(a), span = u.length();
+    const k = (radius - Math.sign(ratio * alignment) * radius / Math.abs(ratio)) / span;
+    if (Math.abs(alignment) <= .98 || !span || Math.abs(k) >= 1) {
+      belt.path = null;
+      uniforms.beltActive.value = 0;
+      continue;
+    }
+    u.divideScalar(span);
     const v = new THREE.Vector3().crossVectors(axis, u);
-    const theta = Math.acos(k);
-    const normal = angle => u.clone().multiplyScalar(Math.cos(angle)).addScaledVector(v, Math.sin(angle));
-    const n1 = normal(theta), n2 = normal(-theta);
-    const start = a.clone().addScaledVector(n1, r1), end = b.clone().addScaledVector(n1, sign * r2);
-    const backStart = b.clone().addScaledVector(n2, sign * r2), backEnd = a.clone().addScaledVector(n2, r1);
-    const straight = start.distanceTo(end);
-    const arcB = (sign > 0 ? 2 * theta : 2 * Math.PI - 2 * theta) * r2;
-    const arcA = (2 * Math.PI - 2 * theta) * r1;
-    const length = 2 * straight + arcB + arcA;
-    const travel = -data.qpos[model.jnt_qposadr[driver]] * r1;
-    let halfWidth = .0045;
-    for (const geom of belt.colliders) {
-      const m = geom * 9, rotation = data.geom_xmat, h = geom * 6 + 3;
-      const half = [0,1,2].reduce((sum, j) => sum + model.geom_aabb[h+j] *
-        Math.abs(axis.x*rotation[m+j] + axis.y*rotation[m+j+3] + axis.z*rotation[m+j+6]),0);
-      halfWidth = Math.max(halfWidth,half);
-    }
-    const positions = mesh.geometry.attributes.position, uv = mesh.geometry.attributes.uv;
-    for (let i = 0; i <= 96; i++) {
-      const arcLength = i * length / 96;
-      let s = arcLength;
-      if (s < straight) point.copy(start).lerp(end, s / straight);
-      else if ((s -= straight) < arcB) {
-        const angle = theta + (sign < 0 ? Math.PI : 0) - sign * s / r2;
-        point.copy(b).addScaledVector(normal(angle),r2);
-      } else if ((s -= arcB) < straight) point.copy(backStart).lerp(backEnd, s / straight);
-      else point.copy(a).addScaledVector(normal(-theta - (s - straight) / r1),r1);
-      positions.setXYZ(i*2, point.x-axis.x*halfWidth, point.y-axis.y*halfWidth, point.z-axis.z*halfWidth);
-      positions.setXYZ(i*2+1, point.x+axis.x*halfWidth, point.y+axis.y*halfWidth, point.z+axis.z*halfWidth);
-      const textureU = (arcLength - travel) / .0075;
-      uv.setXY(i*2, textureU, 0);
-      uv.setXY(i*2+1, textureU, 1);
-    }
-    positions.needsUpdate = uv.needsUpdate = true;
-    belt.path = {a,b,axis,u,v,theta,sign};
+    uniforms.beltA.value.copy(a);
+    uniforms.beltU.value.copy(u);
+    uniforms.beltV.value.copy(v);
+    uniforms.beltSpan.value = span;
+    uniforms.beltPhase.value = (-data.qpos[model.jnt_qposadr[driver]] * radius) % .008;
+    uniforms.beltActive.value = 1;
+    belt.path = {a,u,v,theta:Math.acos(k)};
   }
 }
 
@@ -134,6 +122,9 @@ export function stepWithBeltTraction(model, data, belts, piece, step) {
   const external = data.xfrc_applied, generalized = data.qfrc_applied;
   const pieceDof = model.jnt_dofadr[model.body_jntadr[piece]];
   const linear = new THREE.Vector3().fromArray(data.qvel,pieceDof);
+  const q = data.xquat, m = piece * 4;
+  const omega = new THREE.Vector3().fromArray(data.qvel, pieceDof + 3)
+    .applyQuaternion(new THREE.Quaternion(q[m+1], q[m+2], q[m+3], q[m]));
   try {
     for (let i = 0; i < data.ncon; i++) {
       const contact = contacts.get(i);
@@ -149,14 +140,17 @@ export function stepWithBeltTraction(model, data, belts, piece, step) {
         const root = geom >= 0 ? model.geom_bodyid[geom] :
           flex >= 0 ? model.flex_vertbodyid[model.flex_vertadr[flex]] : -1;
         if (root !== piece) continue;
-        const {a,axis,u,v,theta} = belt.path;
+        const {a,u,v,theta} = belt.path;
         const p = new THREE.Vector3().fromArray(contact.pos);
         const direction = p.clone().sub(a).dot(v) >= 0 ? 1 : -1;
         const tangent = u.clone().multiplyScalar(direction*Math.sin(theta)).addScaledVector(v,-Math.cos(theta));
+        const normal = new THREE.Vector3().fromArray(contact.frame);
+        tangent.addScaledVector(normal, -tangent.dot(normal)).normalize();
         const arm = p.sub(new THREE.Vector3().fromArray(data.xipos,piece*3));
         const joint = model.jnt_dofadr[belt.driver];
         const speed = -data.qvel[joint]*belt.radius;
-        const force = THREE.MathUtils.clamp(20*(speed-linear.dot(tangent)),-normalForce,normalForce);
+        const surfaceVelocity = linear.clone().add(omega.clone().cross(arm)).dot(tangent);
+        const force = THREE.MathUtils.clamp(20*(speed-surfaceVelocity),-normalForce,normalForce);
         const vector = tangent.multiplyScalar(force);
         const torque = arm.cross(vector);
         for (let j = 0; j < 3; j++) {
