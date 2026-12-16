@@ -1374,6 +1374,7 @@ function selectPart(name, shape = null, joint = null) {
   const attachCount = new Set([...selectedParts.values()].map(item => item.name)).size;
   attachButton.hidden = attachCount < 2 && (!editableParts.has(name) ||
     (model.body_jntnum[id] !== 0 && !(model.body_jntnum[id] === 1 && ["hinge", "free"].includes(partKind(id)))));
+  byId("attach-together").hidden = attachCount < 2;
   attachButton.textContent = attachCount > 1 ? "Attach selected parts to shaft or parent" : "Attach to shaft or parent";
   byId("part-drive-joint").textContent = hinge ? "Drive joint · " + hinge : "Choose an output hinge when adding a motor.";
   byId("selected-driver").disabled = byId("selected-driven").disabled = !hinge || byId("apply").disabled;
@@ -1654,7 +1655,7 @@ function relativeHardwarePose(source, parent, placement) {
     start.delete();
   }
 }
-let hardwareSources = [];
+let hardwareSources = [], attachTogether = false;
 function updateHardwarePlacement() {
   const {parent, placement, position} = hardwareForm.elements;
   const joint = model.body_jntadr[partId(parent.value)];
@@ -1670,15 +1671,20 @@ function updateHardwarePlacement() {
   } catch (error) { hardwareError.textContent = error.message || String(error); }
 }
 hardwareForm.elements.parent.onchange = hardwareForm.elements.placement.onchange = updateHardwarePlacement;
-byId("attach-hardware").onclick = () => {
+byId("attach-hardware").onclick = () => openHardwareAttachment(false);
+byId("attach-together").onclick = () => openHardwareAttachment(true);
+function openHardwareAttachment(together) {
   if (!selectedPart) return;
   hardwareSources = [...new Set([...selectedParts.values()].map(item => item.name))];
   const group = hardwareSources.length > 1;
+  if (together && !group) return;
+  attachTogether = together;
+  byId("hardware-heading").textContent = together ? "Attach together" : "Attach hardware";
   pause();
   const moving = new Set(hardwareSources.map(partId));
   const candidates = [...editableParts.keys()].filter(name => {
     const id = partId(name);
-    if (id < 1 || (!group && moving.has(id))) return false;
+    if (id < 1 || (together && !moving.has(id)) || (!group && moving.has(id))) return false;
     for (let parent = model.body_parentid[id]; parent > 0; parent = model.body_parentid[parent]) {
       if (moving.has(parent)) return false;
     }
@@ -1691,18 +1697,22 @@ byId("attach-hardware").onclick = () => {
   byId("hardware-position").hidden = hardwareForm.elements.position.disabled = group;
   hardwareForm.elements.placement.value = "start";
   const currentParent = physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, model.body_parentid[partId(selectedPart)]);
-  if (!group && candidates.includes(currentParent)) hardwareForm.elements.parent.value = currentParent;
+  if (together) hardwareForm.elements.parent.value = candidates.includes(selectedPart) ? selectedPart : candidates[0] || "";
+  else if (!group && candidates.includes(currentParent)) hardwareForm.elements.parent.value = currentParent;
   updateHardwarePlacement();
   byId("hardware-part").textContent = group ? hardwareSources.length + " selected bodies" : byId("part-name").textContent;
-  byId("hardware-position-hint").textContent = group
+  byId("hardware-position-hint").textContent = together
+    ? "Choose which selected body the others will follow. Each keeps its position in the model’s starting pose."
+    : group
     ? "The placement applies to each selected body. If the chosen shaft is selected, it becomes the parent."
     : "Use Center on shaft axis to fix an off-center roller. Centering keeps its position along the shaft.";
   if (hardwareSources.some(name => model.body_jntnum[partId(name)])) {
     byId("hardware-position-hint").textContent += " Attachment replaces a part’s hinge or free motion with a rigid connection.";
   }
-  byId("confirm-attach-hardware").textContent = group ? "Attach selected parts" : "Attach part";
+  hardwareForm.elements.placement.closest("label").hidden = together;
+  byId("confirm-attach-hardware").textContent = together ? "Attach together" : group ? "Attach selected parts" : "Attach part";
   hardwareDialog.showModal();
-};
+}
 byId("hardware-cancel").onclick = () => hardwareDialog.close();
 hardwareForm.onsubmit = async event => {
   event.preventDefault();
@@ -1730,7 +1740,8 @@ hardwareForm.onsubmit = async event => {
     }
     hardwareDialog.close();
     if (await rebuildProject(next, "Attaching hardware")) {
-      message(single ? "Hardware attached. It now follows its new parent." : "Attached " + sources.length + " parts to " + parent + ".");
+      message(attachTogether ? "Attached together. The selected bodies now move with " + parent + "."
+        : single ? "Hardware attached. It now follows its new parent." : "Attached " + sources.length + " parts to " + parent + ".");
     } else hardwareDialog.showModal();
   } catch (error) {
     if (!hardwareDialog.open) hardwareDialog.showModal();
