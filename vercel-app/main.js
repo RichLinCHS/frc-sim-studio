@@ -1247,7 +1247,7 @@ function selectPart(name, shape = null, joint = null) {
   const attachButton = byId("attach-hardware");
   const attachCount = new Set([...selectedParts.values()].map(item => item.name)).size;
   attachButton.hidden = attachCount < 2 && (!editableParts.has(name) ||
-    (model.body_jntnum[id] !== 0 && !(model.body_jntnum[id] === 1 && partKind(id) === "hinge")));
+    (model.body_jntnum[id] !== 0 && !(model.body_jntnum[id] === 1 && ["hinge", "free"].includes(partKind(id)))));
   attachButton.textContent = attachCount > 1 ? "Attach selected parts to shaft or parent" : "Attach to shaft or parent";
   byId("part-drive-joint").textContent = hinge ? "Drive joint · " + hinge : "Choose an output hinge when adding a motor.";
   byId("selected-driver").disabled = byId("selected-driven").disabled = !hinge || byId("apply").disabled;
@@ -1527,7 +1527,7 @@ byId("attach-hardware").onclick = () => {
     ? "Each selected body keeps its current position. If the chosen shaft is selected, it becomes the parent."
     : "Choosing a parent starts with the current position. Edit the coordinates if the hardware needs to move.";
   if (hardwareSources.some(name => model.body_jntnum[partId(name)])) {
-    byId("hardware-position-hint").textContent += " Attachment replaces a movable part’s own hinge with a rigid connection.";
+    byId("hardware-position-hint").textContent += " Attachment replaces a part’s hinge or free motion with a rigid connection.";
   }
   byId("confirm-attach-hardware").textContent = group ? "Attach selected parts" : "Attach part";
   hardwareError.textContent = "";
@@ -1548,10 +1548,12 @@ hardwareForm.onsubmit = async event => {
       try {
         if (!editableParts.has(name)) throw Error("This part cannot be edited in the model file.");
         const id = partId(name);
-        if (model.body_jntnum[id] && partKind(id) !== "hinge") throw Error("Only a fixed part or a part with one hinge can be attached.");
+        if (model.body_jntnum[id] && (model.body_jntnum[id] !== 1 || !["hinge", "free"].includes(partKind(id)))) {
+          throw Error("Choose a fixed part, a free body, or a part with one hinge.");
+        }
         const {position, orientation:q} = relativeHardwarePose(name, parent);
         next = attachHardware(next, entry, name, parent, single ? coordinates.map(value => value / 1000) : position.toArray(),
-          [q.w, q.x, q.y, q.z], {lockHinge:true});
+          [q.w, q.x, q.y, q.z], {lockHinge:true, lockFree:true});
       } catch (error) {
         throw Error(name + ". " + (error.message || String(error)));
       }
@@ -1646,7 +1648,7 @@ function setupFoamDrag() {
   byId("drag-foam").hidden = byId("piece-force-controls").hidden = foamBody < 0;
   byId("piece-force").value = 0;
   byId("piece-force-value").value = "0 N";
-  byId("add-foam").hidden = pieces.length > 0;
+  byId("add-foam").hidden = foamBody >= 0;
   setFoamMode(false);
 }
 
@@ -1794,12 +1796,18 @@ byId("add-foam").onclick = async () => {
       return element;
     };
     if (ground < 0) appendFloor(xml, worldbody, floor);
-    const foam = add(worldbody, "body", {name:"foam_piece",
+    let name = "foam_piece";
+    for (let i = 2; partId(name) >= 0; i++) name = "foam_piece_" + i;
+    const foam = add(worldbody, "body", {name,
       pos:`${center.x} ${bounds.isEmpty() ? -.2 : bounds.min.y-.14} ${floor+.0763}`});
-    add(foam, "freejoint", {name:"foam_piece"});
-    add(foam, "geom", {name:"foam_cylinder", type:"cylinder", size:".0762 .2286",
+    add(foam, "freejoint", {name});
+    add(foam, "geom", {name:name + "_cylinder", type:"cylinder", size:".0762 .2286",
       quat:".70710678 0 .70710678 0", mass:".22", rgba:".95 .47 .1 1",
       priority:"2", solref:".025 1", solimp:".15 .72 .022 .5 2", contype:"1", conaffinity:"7"});
+    const rootCustom = root.querySelector(":scope > custom") || root.appendChild(xml.createElement("custom"));
+    const marker = rootCustom.querySelector('text[name="frc_imported_game_piece"]') ||
+      add(rootCustom, "text", {name:"frc_imported_game_piece"});
+    marker.setAttribute("data", name);
     const next = {...files, [entry]: strToU8(new XMLSerializer().serializeToString(xml))};
     if (!await rebuildProject(next, "Adding the foam roller")) return;
     setFoamMode(true);

@@ -1,7 +1,7 @@
 import {strToU8} from "fflate";
 import {modelDocuments} from "./model.js";
 
-export function attachHardware(files, entry, source, target, position, quaternion, {keepChildren = false, lockHinge = false} = {}) {
+export function attachHardware(files, entry, source, target, position, quaternion, {keepChildren = false, lockHinge = false, lockFree = false} = {}) {
   const documents = modelDocuments(files, entry);
   const bodies = new Map();
   for (const [path, xml] of documents) {
@@ -13,20 +13,39 @@ export function attachHardware(files, entry, source, target, position, quaternio
     if (keepChildren) return files;
     throw Error("A part cannot attach to one of its own children.");
   }
+  const changed = new Set([from.path, to.path]);
   const joints = [...from.body.querySelectorAll(":scope > joint, :scope > freejoint")];
   if (joints.length) {
     const joint = joints[0];
     const name = joint.getAttribute("name");
-    const canLock = lockHinge && joints.length === 1 && joint.tagName === "joint";
-    const referenced = name && [...documents.values()].some(xml =>
+    const free = joint.tagName === "freejoint" || joint.getAttribute("type") === "free";
+    const canLock = joints.length === 1 && (free ? lockFree : lockHinge && joint.tagName === "joint");
+    const referenced = [...documents.values()].some(xml =>
       [...xml.querySelectorAll("[joint], [joint1], [joint2], [objtype=joint], [reftype=joint], key[qpos], key[qvel]")].some(node =>
-        node.tagName === "key" || ["joint", "joint1", "joint2", "objname", "refname"].some(key => node.getAttribute(key) === name)));
+        node.tagName === "key" || (name && ["joint", "joint1", "joint2", "objname", "refname"].some(key => node.getAttribute(key) === name))));
     if (!canLock || referenced) {
       if (keepChildren) return files;
       throw Error(referenced ? "This part's joint is used by a motor, constraint, sensor, or keyframe."
         : "Fix the hardware's own joint before attaching it.");
     }
     joint.remove();
+    if (free) {
+      let wasGamePiece = ["foam_piece", "game_piece", "example_foam_piece"].includes(source);
+      for (const [path, xml] of documents) {
+        const marker = xml.querySelector('custom > text[name="frc_imported_game_piece"]');
+        if (marker?.getAttribute("data") !== source) continue;
+        marker.remove();
+        changed.add(path);
+        wasGamePiece = true;
+      }
+      if (wasGamePiece) {
+        for (const geom of from.body.querySelectorAll("geom")) {
+          if (!(Number(geom.getAttribute("contype")) || Number(geom.getAttribute("conaffinity")))) continue;
+          geom.setAttribute("contype", "8");
+          geom.setAttribute("conaffinity", "1");
+        }
+      }
+    }
   }
   if (keepChildren) {
     const children = [...from.body.children].filter(node => node.tagName === "body");
@@ -48,7 +67,7 @@ export function attachHardware(files, entry, source, target, position, quaternio
   to.body.appendChild(body);
   const next = {...files};
   const writer = new XMLSerializer();
-  for (const path of new Set([from.path, to.path])) next[path] = strToU8(writer.serializeToString(documents.get(path)));
+  for (const path of changed) next[path] = strToU8(writer.serializeToString(documents.get(path)));
   return next;
 }
 
