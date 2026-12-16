@@ -1,3 +1,4 @@
+import {makeBeltMarkers, saveBeltMotion, updateBeltMarkers} from "./belt-motion.js";
 import {compileImport} from "./import-pipeline.js";
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
@@ -227,8 +228,22 @@ function showFlexDeformation(vertices) {
   if (display.textContent !== text) display.textContent = text;
 }
 
+const beltMarkers = new THREE.Group();
+world.add(beltMarkers);
+let visibleBelts = [];
+
+function rebuildBeltMarkers() {
+  for (const marker of beltMarkers.children) {
+    marker.geometry.dispose();
+    marker.material.dispose();
+    marker.dispose();
+  }
+  visibleBelts = makeBeltMarkers(physics, model, files[entry], beltMarkers);
+}
+
 function syncPose() {
   needsRender = true;
+  updateBeltMarkers(visibleBelts, model, data);
   const positions = data.geom_xpos;
   const matrices = data.geom_xmat;
   for (const {i, object} of drawn) {
@@ -456,6 +471,7 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false, compil
   carry = 0;
   physics.mj_forward(model, data);
   makeObjects();
+  rebuildBeltMarkers();
   captureFlexRestPose();
   syncPose();
   if (!preserveCamera) {
@@ -743,13 +759,29 @@ byId("save").onclick = () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
-async function applyTransmission(fields, dialog, motor = false) {
+async function applyTransmission(fields, dialog, motor = false, belt = null) {
   let next = changeRatio(files, entry, fields.driver.value, fields.driven.value, fields.ratio.value, fields.reverse.checked);
   if (motor) next = addKraken(next, entry, fields.driver.value, fields.motorName.value, Number(fields.motorRatio.value), 40);
+  if (belt) {
+    const driver = physics.mj_name2id(model, physics.mjtObj.mjOBJ_JOINT.value, fields.driver.value);
+    const driven = physics.mj_name2id(model, physics.mjtObj.mjOBJ_JOINT.value, fields.driven.value);
+    const axis = new THREE.Vector3().fromArray(data.xaxis, driver * 3);
+    const drivenAxis = new THREE.Vector3().fromArray(data.xaxis, driven * 3);
+    if (Math.abs(axis.dot(drivenAxis)) <= .98) throw Error("Visible belt travel requires parallel pulley joints.");
+    const delta = new THREE.Vector3().fromArray(data.xanchor, driven * 3)
+      .sub(new THREE.Vector3().fromArray(data.xanchor, driver * 3));
+    const pitchDiameter = Number(fields.beltDiameter.value);
+    const teeth = fields.ratio.value.split(":").map(Number);
+    const width = pitchDiameter * (1 + teeth[1] / teeth[0]) / 2000;
+    if (delta.addScaledVector(axis, -delta.dot(axis)).length() <= width) {
+      throw Error("The pulley pitch circles overlap. Enter the driving pulley’s pitch diameter or choose different joints.");
+    }
+    next = saveBeltMotion(next, entry, fields.driver.value, fields.driven.value, pitchDiameter, belt.body);
+  }
   dialog?.close();
   if (await rebuildProject(next, "Applying the transmission ratio")) {
     message(motor ? "Belt and Kraken added. Set the motor voltage and press Run."
-      : "Ratio applied. Set the motor voltage and press Run.");
+      : belt ? "Belt drive added. Press Run to see belt travel." : "Ratio applied. Set the motor voltage and press Run.");
   } else {
     dialog?.showModal();
   }
@@ -764,12 +796,13 @@ ratioForm.onsubmit = async event => {
 const transmissionDialog = byId("joint-transmission");
 const transmissionForm = byId("joint-transmission-form");
 
-let settingUpBelt = false;
+let settingUpBelt = false, motionBeltBody = null;
 byId("setup-powered-belt").onclick = () => openJointTransmission("", true);
-byId("power-selected-belt").onclick = () => openJointTransmission("", true);
+byId("power-selected-belt").onclick = () => openJointTransmission("", true, selectedPart);
 
-function openJointTransmission(joint, belt = false) {
+function openJointTransmission(joint, belt = false, beltBody = null) {
   settingUpBelt = belt;
+  motionBeltBody = beltBody;
   byId("joint-transmission-title").textContent = belt ? "Set up powered belt" : "Add power transmission";
   byId("belt-motor-setup").hidden = !belt;
   const fields = transmissionForm.elements;
@@ -782,6 +815,7 @@ function openJointTransmission(joint, belt = false) {
   fields.ratio.value = ratioForm.elements.ratio.value || "1:1";
   fields.reverse.checked = belt ? false : ratioForm.elements.reverse.checked;
   fields.addMotor.checked = false;
+  fields.beltDiameter.disabled = !belt;
   byId("joint-transmission-error").textContent = "";
   transmissionForm.onchange();
   transmissionDialog.showModal();
@@ -802,7 +836,8 @@ transmissionForm.onsubmit = async event => {
   const fields = transmissionForm.elements;
   try {
     if (fields.driver.value && fields.driven.value) {
-      await applyTransmission(fields, transmissionDialog, settingUpBelt && fields.addMotor.checked);
+      await applyTransmission(fields, transmissionDialog, settingUpBelt && fields.addMotor.checked,
+        settingUpBelt ? {body:motionBeltBody} : null);
       return;
     }
     for (const role of ["driver", "driven", "ratio"]) ratioForm.elements[role].value = fields[role].value;
