@@ -44,6 +44,52 @@ const rotation = new THREE.Matrix4();
 const raycaster = new THREE.Raycaster();
 const cursor = new THREE.Vector2();
 let beltDriver = null;
+const undoEdits = [], redoEdits = [];
+const historyLimit = 20;
+
+function updateEditHistory() {
+  for (const [id, stack] of [["undo-edit", undoEdits], ["redo-edit", redoEdits]]) {
+    const button = byId(id);
+    const label = stack.at(-1)?.label;
+    button.disabled = !label;
+    button.title = label || "";
+  }
+}
+
+function recordEdit(previous, label) {
+  if (previous === files) return;
+  undoEdits.push({files:previous, label});
+  if (undoEdits.length > historyLimit) undoEdits.shift();
+  redoEdits.length = 0;
+  updateEditHistory();
+}
+
+function reuseProjectAssets(next, input) {
+  for (const [path, bytes] of Object.entries(next)) {
+    const previous = input[path];
+    if (previous && previous.length === bytes.length &&
+        (previous === bytes || previous.every((value, index) => bytes[index] === value))) next[path] = previous;
+  }
+  return next;
+}
+
+async function stepEditHistory(from, to, action) {
+  const edit = from.at(-1);
+  if (!edit) return;
+  const previous = files;
+  try {
+    if (await rebuildProject(edit.files, action + " model edit", false)) {
+      from.pop();
+      to.push({files:previous, label:edit.label});
+      updateEditHistory();
+      message(action === "Undo" ? "Edit undone." : "Edit redone.");
+    }
+  } catch (error) { message(error.message || String(error), true); }
+}
+
+byId("undo-edit").onclick = () => stepEditHistory(undoEdits, redoEdits, "Undo");
+byId("redo-edit").onclick = () => stepEditHistory(redoEdits, undoEdits, "Redo");
+
 const selectedParts = new Map();
 let selectedPart = null, selectMode = false, pointerStart = null;
 let needsRender = true;
@@ -347,6 +393,7 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false, compil
     clearObjects();
   }
   if (!preserveCamera) {
+    undoEdits.length = redoEdits.length = 0;
     byId("solid-view").checked = false;
     pendingCollisions.length = 0;
     pendingDeformations.clear();
@@ -358,7 +405,7 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false, compil
   data = new physics.MjData(model);
   files = nextFiles;
   entry = nextEntry;
-  updateDeleteUndo();
+  updateEditHistory();
   carry = 0;
   physics.mj_forward(model, data);
   makeObjects();
@@ -1099,20 +1146,7 @@ byId("set-shaft-hinges").onclick = async () => {
 };
 
 const deletePartDialog = byId("delete-part-dialog");
-let partToDelete = null, clickedShape = null, deletionUndo = null;
-function updateDeleteUndo() {
-  byId("undo-delete").hidden = !deletionUndo || files !== deletionUndo.after;
-}
-byId("undo-delete").onclick = async () => {
-  if (!deletionUndo || files !== deletionUndo.after) return;
-  try {
-    if (await rebuildProject(deletionUndo.before, "Restoring deleted geometry")) {
-      deletionUndo = null;
-      updateDeleteUndo();
-      message("Deletion undone.");
-    }
-  } catch (error) { message(error.message || String(error), true); }
-};
+let partToDelete = null, clickedShape = null;
 byId("delete-shape").onclick = () => openDeleteDialog(true);
 byId("detach-shape").onclick = async () => {
   if (!clickedShape || !selectedPart) return;
@@ -1149,14 +1183,11 @@ byId("cancel-delete-part").onclick = () => deletePartDialog.close();
 byId("delete-part-form").onsubmit = async event => {
   event.preventDefault();
   try {
-    const before = files;
     const next = partToDelete.shape ? deleteClickedShape(files, entry, partToDelete.shape) :
       deletePart(files, entry, partToDelete.name);
     deletePartDialog.close();
     if (await rebuildProject(next, "Deleting selected geometry")) {
-      deletionUndo = {before, after:files};
-      updateDeleteUndo();
-      message((partToDelete.shape ? "Shape deleted." : "Part deleted.") + " Use Undo delete to restore it.");
+      message((partToDelete.shape ? "Shape deleted." : "Part deleted.") + " Use Undo to restore it.");
     } else deletePartDialog.showModal();
   } catch (error) {
     if (!deletePartDialog.open) deletePartDialog.showModal();
@@ -1262,8 +1293,9 @@ byId("compliance-form").onsubmit = event => {
   const profile = contactProfiles[byId("contact-profile").value];
   if (!selectedPart || !profile) return;
   try {
+    const before = files;
     files = changeCompliance(physics, model, files, entry, partId(selectedPart), profile);
-    updateDeleteUndo();
+    recordEdit(before, "Contact softness");
     physics.mj_forward(model, data);
     needsRender = true;
     byId("compliance-status").textContent = "Applied. Use Save ZIP to keep this setting.";
@@ -1426,7 +1458,8 @@ collisionForm.onsubmit = event => {
   byId("collision-dialog").close();
 };
 
-async function rebuildProject(next, heading) {
+async function rebuildProject(next, heading, record = true) {
+  const before = files;
   pause();
   const progress = byId("collision-progress");
   const dialog = byId("collision-build");
@@ -1443,7 +1476,9 @@ async function rebuildProject(next, heading) {
       compiled?.delete();
       return false;
     }
-    openProject(imported.files, imported.entry, byId("title").textContent, true, compiled || loadCompiled(physics, binary));
+    openProject(reuseProjectAssets(imported.files, next), imported.entry, byId("title").textContent, true,
+      compiled || loadCompiled(physics, binary));
+    if (record) recordEdit(before, heading);
     return true;
   } catch (error) {
     if (error.name !== "AbortError") throw error;
@@ -1697,7 +1732,9 @@ byId("set-piece-spawn").onclick = () => {
     if (!pose.every(Number.isFinite)) throw Error("Move the game piece to a valid position first.");
     const next = saveGamePieceSpawn(files, entry, name, pose);
     model.qpos0.set(pose, q);
+    const before = files;
     files = next;
+    recordEdit(before, "Game piece spawn point");
     message("Game piece spawn point set. Reset returns the piece here.");
   } catch (error) { message(error.message || String(error), true); }
 };
