@@ -127,6 +127,7 @@
 <dialog id="hardware-dialog"><form id="hardware-form">
 <h2>Attach hardware</h2><p id="hardware-part"></p>
 <label>Parent part<select name="parent" required></select></label>
+<label>Place hardware<select name="placement"><option value="start">Use model starting pose</option><option value="center">Center on shaft axis</option><option value="current">Keep current viewport pose</option></select></label>
 <label id="hardware-position">Local X Y Z position (mm)<input name="position" required></label>
 <p id="hardware-position-hint"></p>
 <p id="hardware-error" role="alert"></p>

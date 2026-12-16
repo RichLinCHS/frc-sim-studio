@@ -1493,15 +1493,44 @@ function relativeBodyPose(data, moving, target) {
   return {position: position(moving).sub(position(target)).applyQuaternion(inverse),
     orientation: inverse.multiply(orientation(moving))};
 }
-function relativeHardwarePose(source, parent) {
-  return relativeBodyPose(data, partId(source), partId(parent));
+function relativeHardwarePose(source, parent, placement) {
+  const moving = partId(source), target = partId(parent);
+  if (placement === "current") return relativeBodyPose(data, moving, target);
+  const start = new physics.MjData(model);
+  try {
+    physics.mj_kinematics(model, start);
+    const pose = relativeBodyPose(start, moving, target);
+    if (placement !== "center") return pose;
+    const joint = model.body_jntadr[target];
+    if (joint < 0 || model.jnt_type[joint] !== 3) throw Error("Centering requires a parent with a hinge.");
+    const bounds = shaftBounds(model, moving);
+    if (bounds.isEmpty()) throw Error("The part has no visible geometry to center.");
+    const center = bounds.getCenter(new THREE.Vector3()).applyQuaternion(pose.orientation).add(pose.position);
+    const axis = new THREE.Vector3().fromArray(model.jnt_axis, joint * 3);
+    const anchor = new THREE.Vector3().fromArray(model.jnt_pos, joint * 3);
+    const offset = center.sub(anchor);
+    pose.position.addScaledVector(offset, -1).addScaledVector(axis, offset.dot(axis));
+    return pose;
+  } finally {
+    start.delete();
+  }
 }
 let hardwareSources = [];
-hardwareForm.elements.parent.onchange = () => {
-  const parent = hardwareForm.elements.parent.value;
-  hardwareForm.elements.position.value = parent && hardwareSources.length === 1 ?
-    relativeHardwarePose(hardwareSources[0], parent).position.toArray().map(value => value * 1000).join(" ") : "";
-};
+function updateHardwarePlacement() {
+  const {parent, placement, position} = hardwareForm.elements;
+  const joint = model.body_jntadr[partId(parent.value)];
+  const center = placement.querySelector('[value="center"]');
+  center.disabled = !parent.value || model.jnt_type[joint] !== 3;
+  if (center.disabled && placement.value === "center") placement.value = "start";
+  hardwareError.textContent = "";
+  position.value = "";
+  if (!parent.value || hardwareSources.length !== 1) return;
+  try {
+    position.value = relativeHardwarePose(hardwareSources[0], parent.value, placement.value)
+      .position.toArray().map(value => value * 1000).join(" ");
+  } catch (error) { hardwareError.textContent = error.message || String(error); }
+}
+hardwareForm.elements.parent.onchange = hardwareForm.elements.placement.onchange = updateHardwarePlacement;
 byId("attach-hardware").onclick = () => {
   if (!selectedPart) return;
   hardwareSources = [...new Set([...selectedParts.values()].map(item => item.name))];
@@ -1521,16 +1550,18 @@ byId("attach-hardware").onclick = () => {
   hardwareForm.elements.parent.replaceChildren(new Option("Choose a shaft or parent", ""),
     ...candidates.map(name => new Option(name, name)));
   byId("hardware-position").hidden = hardwareForm.elements.position.disabled = group;
-  hardwareForm.elements.position.value = "";
+  hardwareForm.elements.placement.value = "start";
+  const currentParent = physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, model.body_parentid[partId(selectedPart)]);
+  if (!group && candidates.includes(currentParent)) hardwareForm.elements.parent.value = currentParent;
+  updateHardwarePlacement();
   byId("hardware-part").textContent = group ? hardwareSources.length + " selected bodies" : byId("part-name").textContent;
   byId("hardware-position-hint").textContent = group
-    ? "Each selected body keeps its current position. If the chosen shaft is selected, it becomes the parent."
-    : "Choosing a parent starts with the current position. Edit the coordinates if the hardware needs to move.";
+    ? "The placement applies to each selected body. If the chosen shaft is selected, it becomes the parent."
+    : "Use Center on shaft axis to fix an off-center roller. Centering keeps its position along the shaft.";
   if (hardwareSources.some(name => model.body_jntnum[partId(name)])) {
     byId("hardware-position-hint").textContent += " Attachment replaces a part’s hinge or free motion with a rigid connection.";
   }
   byId("confirm-attach-hardware").textContent = group ? "Attach selected parts" : "Attach part";
-  hardwareError.textContent = "";
   hardwareDialog.showModal();
 };
 byId("hardware-cancel").onclick = () => hardwareDialog.close();
@@ -1542,7 +1573,7 @@ hardwareForm.onsubmit = async event => {
     const sources = hardwareSources.filter(name => name !== parent);
     const single = hardwareSources.length === 1;
     const coordinates = hardwareForm.elements.position.value.trim().split(/[\s,]+/).map(Number);
-    if (single && (coordinates.length !== 3 || !coordinates.every(Number.isFinite))) throw Error("Enter three coordinates.");
+    if (single && (!hardwareForm.elements.position.value.trim() || coordinates.length !== 3 || !coordinates.every(Number.isFinite))) throw Error("Enter three coordinates.");
     let next = files;
     for (const name of sources) {
       try {
@@ -1551,7 +1582,7 @@ hardwareForm.onsubmit = async event => {
         if (model.body_jntnum[id] && (model.body_jntnum[id] !== 1 || !["hinge", "free"].includes(partKind(id)))) {
           throw Error("Choose a fixed part, a free body, or a part with one hinge.");
         }
-        const {position, orientation:q} = relativeHardwarePose(name, parent);
+        const {position, orientation:q} = relativeHardwarePose(name, parent, hardwareForm.elements.placement.value);
         next = attachHardware(next, entry, name, parent, single ? coordinates.map(value => value / 1000) : position.toArray(),
           [q.w, q.x, q.y, q.z], {lockHinge:true, lockFree:true});
       } catch (error) {
