@@ -27,7 +27,7 @@ let editableParts = new Map();
 let actuatorAliases = new Map();
 const pendingCollisions = [];
 const pendingDeformations = new Map();
-let flexDrawn = [];
+let flexDrawn = [], flexAtRest = new Map();
 let drawn = [], drawGroup = new THREE.Group(), motors = [];
 const world = new THREE.Scene();
 world.background = new THREE.Color(0x111c2c);
@@ -181,6 +181,52 @@ function makeObjects() {
   }
 }
 
+function captureFlexRestPose() {
+  flexAtRest = new Map();
+  const vertices = data.flexvert_xpos;
+  for (const {start, count, body} of flexDrawn) {
+    const base = new THREE.Vector3().fromArray(data.xpos, body * 3);
+    const m = body * 4;
+    const q = data.xquat;
+    const inverse = new THREE.Quaternion(q[m+1], q[m+2], q[m+3], q[m]).invert();
+    const local = new Float64Array(count * 3);
+    const point = new THREE.Vector3();
+    for (let i = 0; i < count; i++) {
+      point.fromArray(vertices, (start + i) * 3).sub(base).applyQuaternion(inverse).toArray(local, i * 3);
+    }
+    flexAtRest.set(start, local);
+  }
+}
+
+function showFlexDeformation(vertices) {
+  const display = byId("flex-deformation");
+  display.hidden = !flexDrawn.length;
+  if (!flexDrawn.length) return;
+  let foam = null, other = null;
+  const point = new THREE.Vector3();
+  for (const {start, count, body} of flexDrawn) {
+    const local = flexAtRest.get(start);
+    if (!local) continue;
+    const m = body * 4, q = data.xquat;
+    const orientation = new THREE.Quaternion(q[m+1], q[m+2], q[m+3], q[m]);
+    const base = new THREE.Vector3().fromArray(data.xpos, body * 3);
+    let maxSquared = 0;
+    for (let i = 0; i < count; i++) {
+      point.fromArray(local, i * 3).applyQuaternion(orientation).add(base);
+      const v = (start + i) * 3;
+      maxSquared = Math.max(maxSquared, (point.x-vertices[v])**2 + (point.y-vertices[v+1])**2 + (point.z-vertices[v+2])**2);
+    }
+    const mm = Math.sqrt(maxSquared) * 1000;
+    if (body === foamBody) foam = Math.max(foam ?? 0, mm);
+    else other = Math.max(other ?? 0, mm);
+  }
+  const parts = [];
+  if (foam !== null) parts.push("Game piece " + foam.toFixed(2) + " mm");
+  if (other !== null) parts.push("Other parts " + other.toFixed(2) + " mm");
+  const text = "Max deformation · " + parts.join(" · ");
+  if (display.textContent !== text) display.textContent = text;
+}
+
 function syncPose() {
   needsRender = true;
   const positions = data.geom_xpos;
@@ -193,8 +239,9 @@ function syncPose() {
       matrices[m + 6], matrices[m + 7], matrices[m + 8], 0, 0, 0, 0, 1);
     object.quaternion.setFromRotationMatrix(rotation);
   }
+  const vertices = data.flexvert_xpos;
+  showFlexDeformation(vertices);
   if (flexDrawn.length) {
-    const vertices = data.flexvert_xpos;
     for (const {object, start, count} of flexDrawn) {
       const geometry = object.geometry;
       const position = geometry.getAttribute("position");
@@ -409,6 +456,7 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false, compil
   carry = 0;
   physics.mj_forward(model, data);
   makeObjects();
+  captureFlexRestPose();
   syncPose();
   if (!preserveCamera) {
     const bounds = new THREE.Box3();
@@ -423,6 +471,7 @@ function openProject(nextFiles, nextEntry, label, preserveCamera = false, compil
   byId("title").textContent = label;
   buildInputs();
   setupFoamDrag();
+  showFlexDeformation(data.flexvert_xpos);
   renderPhysicsSetup();
   if (!preserveCamera) setSelectionMode(false);
   const retainedBodies = preserveCamera ? new Set([...selectedParts.values()].map(item => item.name)) : [];
@@ -1262,10 +1311,13 @@ function selectPart(name, shape = null, joint = null) {
   byId("mark-solid").disabled = pendingCollisions.some(shape => shape.body === name && shape.markedSolid) ||
     partContacts(model, id).colliders.some(i =>
       physics.mj_id2name(model, physics.mjtObj.mjOBJ_GEOM.value, i)?.startsWith("frc_solid_"));
-  const hasCylinder = deformableCylinders(model, id).length > 0;
-  byId("deformation-form").hidden = !hasCylinder;
+  const deformable = selectedDeformableParts();
+  byId("deformation-form").hidden = !deformable.length;
   byId("deformation-modulus").value = pendingDeformations.get(name) ?? (id === foamBody ? 42 : 160);
-  byId("make-deformable").disabled = pendingDeformations.has(name);
+  const queueDeformation = byId("make-deformable");
+  queueDeformation.disabled = deformable.every(part => pendingDeformations.has(part));
+  queueDeformation.textContent = deformable.length > 1 ? "Queue " + deformable.length + " selected bodies" : "Queue deformation";
+  byId("build-selected-deformation").hidden = !pendingDeformations.size;
   const hinge = joint || drivingHinge(name);
   const powerBelt = byId("power-selected-belt");
   const mesh = shape && model.geom_type[shape.geom] === 7
@@ -1360,6 +1412,7 @@ function renderPhysicsSetup() {
     item.append(part + " · " + modulus + " kPa", remove);
     list.append(item);
   }
+  byId("build-selected-deformation").hidden = !pendingDeformations.size;
   list.hidden = byId("apply-collisions").hidden = !pendingCollisions.length && !pendingDeformations.size;
 }
 
@@ -1488,13 +1541,21 @@ async function rebuildProject(next, heading, record = true) {
   }
 }
 
+function selectedDeformableParts() {
+  return selectedBodyNames().filter(name => deformableCylinders(model, partId(name)).length > 0);
+}
+
+byId("build-selected-deformation").onclick = () => byId("apply-collisions").click();
+
 byId("deformation-form").onsubmit = event => {
   event.preventDefault();
-  if (!selectedPart || !deformableCylinders(model, partId(selectedPart)).length) return;
-  pendingDeformations.set(selectedPart, byId("deformation-modulus").valueAsNumber);
+  const targets = selectedDeformableParts();
+  if (!targets.length) return;
+  for (const name of targets) pendingDeformations.set(name, byId("deformation-modulus").valueAsNumber);
+  byId("build-selected-deformation").hidden = false;
   byId("make-deformable").disabled = true;
   renderPhysicsSetup();
-  message("Queued deformation with estimated stiffness. Build the queued changes to use it.");
+  message("Queued deformation for " + targets.length + " bodies. Click Build deformation, then Run.");
 };
 
 byId("apply-collisions").onclick = async () => {
@@ -1510,7 +1571,7 @@ byId("apply-collisions").onclick = async () => {
     pendingCollisions.length = 0;
     pendingDeformations.clear();
     renderPhysicsSetup();
-    message(flexCount ? "Deformable shapes added. Run the simulation and save the MuJoCo ZIP."
+    message(flexCount ? "Deformable shapes added. Press Run and watch Max deformation under load."
       : "Collision shapes added. Turn on Solid view to inspect them, or save the project ZIP.");
   } catch (error) { message(error.message || String(error), true); }
 };
