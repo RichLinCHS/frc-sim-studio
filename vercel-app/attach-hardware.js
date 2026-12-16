@@ -82,14 +82,56 @@ function mountChainOutsideSprocket(chain) {
   return false;
 }
 
-export function stabilizeIntakeFixtures(files, entry) {
-  const documents = modelDocuments(files, entry);
+function mountReferences(documents) {
   const jointsInUse = new Set();
   for (const xml of documents.values()) {
-    for (const node of xml.querySelectorAll("[joint], [joint1], [joint2], [objtype=joint], [reftype=joint]")) {
-      for (const key of ["joint", "joint1", "joint2", "objname", "refname"]) jointsInUse.add(node.getAttribute(key));
+    for (const node of xml.querySelectorAll("[joint], [joint1], [joint2], [objtype=joint], [reftype=joint], [body1], [body2], key[qpos], key[qvel]")) {
+      if (node.tagName === "key") jointsInUse.add(node);
+      for (const key of ["joint", "joint1", "joint2", "objname", "refname", "body1", "body2"]) jointsInUse.add(node.getAttribute(key));
     }
   }
+  return jointsInUse;
+}
+
+function importedMate(body) {
+  const wrapper = body.parentElement;
+  const mate = wrapper?.getAttribute("name") || "";
+  if (wrapper?.tagName !== "body" || !/^(?:cylindrical|pin_slot)_\d+(?:_loop_closure)?$/.test(mate) ||
+      wrapper.querySelectorAll(":scope > body").length !== 1 || wrapper.querySelector(":scope > geom, :scope > frame")) return null;
+  const inner = body.querySelectorAll(":scope > joint, :scope > freejoint");
+  const outer = wrapper.querySelectorAll(":scope > joint, :scope > freejoint");
+  if (inner.length !== 1 || inner[0].getAttribute("name") !== mate + "_1" || outer.length > 1 ||
+      (outer.length && (outer[0].getAttribute("name") !== mate || outer[0].getAttribute("type") !== "slide"))) return null;
+  return {wrapper, inner:inner[0], outer:outer[0]};
+}
+
+function mountReferenced(used, body, mate, includeHinge = true) {
+  return used.has(body.getAttribute("name")) || used.has(mate.wrapper.getAttribute("name")) ||
+    (mate.outer && used.has(mate.outer.getAttribute("name"))) ||
+    (includeHinge && used.has(mate.inner.getAttribute("name"))) ||
+    [...used].some(value => value?.tagName === "key");
+}
+
+export function fastenImportedMate(files, entry, name) {
+  const documents = modelDocuments(files, entry);
+  const used = mountReferences(documents);
+  for (const [path, xml] of documents) {
+    const selected = [...xml.querySelectorAll("body[name]")].find(body => body.getAttribute("name") === name);
+    if (!selected) continue;
+    const body = importedMate(selected) ? selected : selected.querySelector(":scope > body");
+    const mate = body && importedMate(body);
+    if (!mate) break;
+    if (mountReferenced(used, body, mate)) throw Error("This mate is referenced by a motor, constraint, sensor, or keyframe.");
+    mate.outer?.remove();
+    mate.inner.remove();
+    return {...files, [path]:strToU8(new XMLSerializer().serializeToString(xml))};
+  }
+  throw Error("Select the part or helper body of an imported cylindrical or pin-slot mate.");
+}
+
+export function stabilizeIntakeFixtures(files, entry) {
+  const documents = modelDocuments(files, entry);
+  const jointsInUse = mountReferences(documents);
   const repaired = {...files};
   const writer = new XMLSerializer();
   let count = 0;
@@ -102,20 +144,15 @@ export function stabilizeIntakeFixtures(files, entry) {
       const chain = /(?:^|_)\d+_links_+.*_chain(?:_|$)/i.test(name);
       const fixture = bearingHat || chain ||
         /bearing_retention_plate|pivot_belt_guard|time_of_flight_sensor|(?:^|_)\d+t_+.*_wide_belt(?:_|$)/i.test(name);
-      if ((!fixture && !sprocket) || (/loop_closure/i.test(name) && !bearingHat)) continue;
-      const wrapper = body.parentElement;
-      const mate = wrapper.getAttribute("name") || "";
+      const retentionPlate = /bearing_retention_plate/i.test(name);
+      if ((!fixture && !sprocket) || (/loop_closure/i.test(name) && !bearingHat && !retentionPlate)) continue;
       const inner = body.querySelectorAll(":scope > joint, :scope > freejoint");
       const innerName = inner[0]?.getAttribute("name") || "";
-      const outer = wrapper.querySelectorAll(":scope > joint, :scope > freejoint");
-      const generatedPair = wrapper.tagName === "body" && /^(?:cylindrical|pin_slot)_\d+(?:_loop_closure)?$/.test(mate) &&
-        inner.length === 1 && outer.length === 1 && outer[0].getAttribute("name") === mate &&
-        outer[0].getAttribute("type") === "slide" && innerName === mate + "_1" &&
-        wrapper.querySelectorAll(":scope > body").length === 1 && !wrapper.querySelector(":scope > geom, :scope > frame");
+      const mate = importedMate(body);
       let secured = false;
-      if (generatedPair && !jointsInUse.has(mate) && (sprocket || !jointsInUse.has(innerName))) {
-        outer[0].remove();
-        if (!sprocket) inner[0].remove();
+      if (mate && (!sprocket || mate.outer) && !mountReferenced(jointsInUse, body, mate, !sprocket)) {
+        mate.outer?.remove();
+        if (!sprocket) mate.inner.remove();
         secured = true;
       } else if (bearingHat && inner.length === 1 && /^revolute_\d+$/.test(innerName) && !jointsInUse.has(innerName)) {
         inner[0].remove();

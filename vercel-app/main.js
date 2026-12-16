@@ -10,7 +10,7 @@ import starter from "./starter.xml?raw";
 import {plateEstimate, readPlateSettings, samplePlateContact, savePlateSettings} from "./plate-load.js";
 import {addCollisionShapes, enableFloorContact} from "./collision-setup.js";
 import {deformableCylinders, makeDeformable} from "./deformable-parts.js";
-import {attachHardware, stabilizeIntakeFixtures} from "./attach-hardware.js";
+import {attachHardware, fastenImportedMate, stabilizeIntakeFixtures} from "./attach-hardware.js";
 import {insertImportedSolids, missingSolidShapes} from "./solid-shapes.js";
 import {designateGamePiece, importedPieceName} from "./game-piece.js";
 import {deleteClickedShape, deletePart, detachClickedShape, reframeShaft, seedShaftInertia} from "./part-edit.js";
@@ -1133,7 +1133,10 @@ function selectPart(name, shape = null, joint = null) {
   byId("part-name").textContent = name.replace(/^cad_\d+_/, "").replaceAll("_", " ");
   byId("part-motion").textContent = partDescription(name);
   if (isDriveHinge(model.body_jntadr[id])) byId("part-motion").textContent += " · " + jointAxisLabel(model.body_jntadr[id]);
-  byId("part-actions").hidden = !editable;
+  const importedMate = mateKind(physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, model.body_jntadr[id]));
+  byId("fasten-mate").hidden = !importedMate;
+  byId("keep-part-fixed").hidden = !!importedMate;
+  byId("part-actions").hidden = !editable && !importedMate;
   byId("collision-add").hidden = !editableParts.has(name);
   byId("mark-solid").hidden = !editableParts.has(name);
   byId("delete-part").hidden = !editableParts.has(name);
@@ -2104,6 +2107,12 @@ viewport.addEventListener("pointerdown", event => {
 viewport.addEventListener("pointerup", pickPart);
 viewport.addEventListener("pointercancel", () => { pointerStart = null; });
 byId("set-part-motion").onclick = () => openPartForm(selectedPart);
+byId("fasten-mate").onclick = async () => {
+  try {
+    const next = fastenImportedMate(files, entry, selectedPart);
+    if (await rebuildProject(next, "Fastening the mate")) message("Mate fastened at its imported position.");
+  } catch (error) { message(error.message || String(error), true); }
+};
 byId("keep-part-fixed").onclick = async () => {
   try {
     if (!selectedPart) return;
