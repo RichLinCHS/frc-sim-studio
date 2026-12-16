@@ -1,4 +1,4 @@
-import {makeBeltMarkers, saveBeltMotion, updateBeltMarkers} from "./belt-motion.js";
+import {makeBeltMarkers, saveBeltMotion, stepWithBeltTraction, updateBeltMarkers} from "./belt-motion.js";
 import {compileImport} from "./import-pipeline.js";
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
@@ -235,10 +235,16 @@ let visibleBelts = [];
 function rebuildBeltMarkers() {
   for (const marker of beltMarkers.children) {
     marker.geometry.dispose();
+    marker.material.map.dispose();
     marker.material.dispose();
-    marker.dispose();
   }
   visibleBelts = makeBeltMarkers(physics, model, files[entry], beltMarkers);
+  applyBeltSurfaceVisibility();
+}
+
+function applyBeltSurfaceVisibility() {
+  const bodies = new Set(visibleBelts.map(belt => belt.body).filter(id => id >= 0));
+  for (const item of drawn) if (bodies.has(item.body) && model.geom_group[item.i] !== 3) item.object.material.visible = false;
 }
 
 function syncPose() {
@@ -433,6 +439,7 @@ byId("solid-view").onchange = event => {
   if (!model) return;
   clearObjects();
   makeObjects();
+  applyBeltSurfaceVisibility();
   syncPose();
   selectPart(selectedPart, clickedShape);
   message(event.target.checked ? "Solid view includes hidden and collision geometry from the model." : "");
@@ -534,15 +541,16 @@ function animate(now) {
     const force = Number(byId("piece-force").value);
     const axis = Number(byId("piece-force-axis").value);
     const index = foamBody * 6 + Math.abs(axis) - 1;
+    const step = () => physics.mj_step(model, data);
     for (let n = 0; carry >= timestep && n < 80; n++, carry -= timestep) {
       if (partDrag) applyPartDragForce();
       if (foamBody >= 0 && force) {
         const applied = data.xfrc_applied[index];
         data.xfrc_applied[index] = applied + Math.sign(axis) * force;
-        try { physics.mj_step(model, data); }
+        try { stepWithBeltTraction(model, data, visibleBelts, foamBody, step); }
         finally { data.xfrc_applied[index] = applied; }
       } else {
-        physics.mj_step(model, data);
+        stepWithBeltTraction(model, data, visibleBelts, foamBody, step);
       }
     }
     syncPose();
