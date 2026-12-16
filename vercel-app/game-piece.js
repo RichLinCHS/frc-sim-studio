@@ -6,6 +6,29 @@ export function importedPieceName(xml) {
   return xml.querySelector('custom > text[name="frc_imported_game_piece"]')?.getAttribute("data");
 }
 
+export function saveGamePieceSpawn(files, entry, name, pose) {
+  for (const [path, xml] of modelDocuments(files, entry)) {
+    const body = [...xml.querySelectorAll("body[name]")].find(node => node.getAttribute("name") === name);
+    if (!body) continue;
+    // A free joint is world-relative. Move it outside any authored placement frames.
+    let mount = body;
+    let inheritedClass;
+    while (mount.parentElement?.tagName === "frame") {
+      mount = mount.parentElement;
+      inheritedClass ||= mount.getAttribute("childclass");
+    }
+    if (mount !== body) {
+      if (inheritedClass && !body.hasAttribute("childclass")) body.setAttribute("childclass", inheritedClass);
+      mount.after(body);
+    }
+    for (const attr of ["euler", "axisangle", "xyaxes", "zaxis"]) body.removeAttribute(attr);
+    body.setAttribute("pos", pose.slice(0, 3).join(" "));
+    body.setAttribute("quat", pose.slice(3, 7).join(" "));
+    return {...files, [path]:strToU8(new XMLSerializer().serializeToString(xml))};
+  }
+  throw Error("The game piece could not be found in the project XML.");
+}
+
 export function designateGamePiece(files, entry, name, placement, shape) {
   const documents = modelDocuments(files, entry);
   const main = documents.get(entry);

@@ -12,7 +12,7 @@ import {addCollisionShapes, enableFloorContact} from "./collision-setup.js";
 import {deformableCylinders, makeDeformable} from "./deformable-parts.js";
 import {attachHardware, fastenImportedMate, stabilizeIntakeFixtures} from "./attach-hardware.js";
 import {insertImportedSolids, missingSolidShapes} from "./solid-shapes.js";
-import {designateGamePiece, importedPieceName} from "./game-piece.js";
+import {designateGamePiece, importedPieceName, saveGamePieceSpawn} from "./game-piece.js";
 import {deleteClickedShape, deletePart, detachClickedShape, reframeShaft, seedShaftInertia} from "./part-edit.js";
 import "./style.css";
 
@@ -1652,6 +1652,21 @@ function setupFoamDrag() {
 
 byId("piece-force").oninput = event => {
   byId("piece-force-value").value = event.target.value + " N";
+};
+
+byId("set-piece-spawn").onclick = () => {
+  if (foamBody < 0) return;
+  pause();
+  try {
+    const name = physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, foamBody);
+    const q = model.jnt_qposadr[model.body_jntadr[foamBody]];
+    const pose = data.qpos.slice(q, q + 7);
+    if (!pose.every(Number.isFinite)) throw Error("Move the game piece to a valid position first.");
+    const next = saveGamePieceSpawn(files, entry, name, pose);
+    model.qpos0.set(pose, q);
+    files = next;
+    message("Game piece spawn point set. Reset returns the piece here.");
+  } catch (error) { message(error.message || String(error), true); }
 };
 
 function setFoamMode(enabled) {
