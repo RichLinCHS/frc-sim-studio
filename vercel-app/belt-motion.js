@@ -9,6 +9,15 @@ function records(xml) {
   } catch { return []; }
 }
 
+export function existingBeltSetup(bytes, driver, driven, body) {
+  const xml = new DOMParser().parseFromString(strFromU8(bytes), "application/xml");
+  const relation = [...xml.querySelectorAll("equality > joint[joint2]")].find(node =>
+    node.getAttribute("joint1") === driven && node.getAttribute("joint2") === driver);
+  const ratio = Number(relation?.getAttribute("polycoef")?.trim().split(/\s+/)[1]);
+  const surface = records(xml).find(item => item.driver === driver && item.driven === driven && item.body === body);
+  return {ratio, diameter:surface?.radius * 2000};
+}
+
 export function saveBeltMotion(files, entry, driver, driven, diameter, body) {
   if (!Number.isFinite(diameter) || diameter <= 0) throw Error("Enter a positive driving pulley pitch diameter.");
   const xml = new DOMParser().parseFromString(strFromU8(files[entry]), "application/xml");

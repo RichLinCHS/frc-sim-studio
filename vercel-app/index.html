@@ -109,11 +109,11 @@
 </dialog><dialog id="cad-part"><form id="cad-form">
 <h2>Set part motion</h2><label id="motion-group-option" class="inline" hidden><input name="group" type="checkbox"> Apply the motion type and local axis to all selected bodies. Each keeps its own pivot.</label>
 <label>Part<select name="part" required></select></label>
-<label>Motion<select name="kind"><option value="hinge">Rotate (hinge)</option><option value="slide">Slide</option><option value="free">Free fall</option><option value="fixed">Fixed</option></select></label>
+<label>Motion<select name="kind"><option value="hinge">Rotate (hinge)</option><option value="slide">Slide</option><option value="belt">Belt motion</option><option value="free">Free fall</option><option value="fixed">Fixed</option></select></label>
 <div id="motion-axis-presets" role="group" aria-label="Local motion axis"><button type="button" data-axis="1 0 0">Local X</button> <button type="button" data-axis="0 1 0">Local Y</button> <button type="button" data-axis="0 0 1">Local Z</button></div><label>Custom local axis X Y Z<input name="axis" value="1 0 0" required></label>
 <label>Local pivot in meters<input name="pivot" value="0 0 0" required></label>
 <label>Mass (kg)<input name="mass" type="number" min=".001" step="any" value="1" required></label>
-<p id="cad-error" role="alert"></p><div><button id="cancel-cad" type="button">Cancel</button> <button id="select-named-part" type="button">Select part in view</button> <button class="primary">Apply</button></div>
+<p id="belt-motion-hint" hidden>Pick the driving and driven pulley joints to link this belt surface to their rotation.</p><p id="cad-error" role="alert"></p><div><button id="cancel-cad" type="button">Cancel</button> <button id="select-named-part" type="button">Select part in view</button> <button id="apply-part-motion" class="primary">Apply</button></div>
 </form></dialog>
 <dialog id="collision-dialog"><form id="collision-form">
 <h2>Add collision shape</h2><p id="collision-part"></p>

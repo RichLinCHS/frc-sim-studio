@@ -1,4 +1,4 @@
-import {buildBeltSurfaces, saveBeltMotion, stepWithBeltTraction, updateBeltSurfaces} from "./belt-motion.js";
+import {buildBeltSurfaces, existingBeltSetup, saveBeltMotion, stepWithBeltTraction, updateBeltSurfaces} from "./belt-motion.js";
 import {compileImport} from "./import-pipeline.js";
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
@@ -813,8 +813,11 @@ function openJointTransmission(joint, belt = false, beltBody = null, driven = ""
   const endpoints = byId("picked-belt-joints");
   endpoints.hidden = !belt;
   endpoints.textContent = joint + " → " + driven;
-  fields.ratio.value = ratioForm.elements.ratio.value || "1:1";
-  fields.reverse.checked = belt ? false : ratioForm.elements.reverse.checked;
+  const existing = belt ? existingBeltSetup(files[entry], joint, driven, beltBody) : null;
+  const existingRatio = Number.isFinite(existing?.ratio) && existing.ratio !== 0;
+  fields.ratio.value = existingRatio ? Math.abs(existing.ratio) + ":1" : ratioForm.elements.ratio.value || "1:1";
+  fields.reverse.checked = existingRatio ? existing.ratio < 0 : belt ? false : ratioForm.elements.reverse.checked;
+  if (belt) fields.beltDiameter.value = Number.isFinite(existing.diameter) ? existing.diameter : 50;
   fields.addMotor.checked = false;
   fields.beltDiameter.disabled = !belt;
   const groupAvailable = !belt && selectedDriveJoints().length > 1;
@@ -1359,7 +1362,7 @@ function selectPart(name, shape = null, joint = null) {
   if (!selectedPart) return;
   const editable = Array.from(byId("cad-form").elements.part.options).some(option => option.value === name);
   byId("part-name").textContent = name.replace(/^cad_\d+_/, "").replaceAll("_", " ");
-  byId("part-motion").textContent = partDescription(name);
+  byId("part-motion").textContent = visibleBelts.some(belt => belt.body === id) ? "Belt motion" : partDescription(name);
   if (isDriveHinge(model.body_jntadr[id])) byId("part-motion").textContent += " · " + jointAxisLabel(model.body_jntadr[id]);
   const importedMate = mateKind(physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, model.body_jntadr[id]));
   byId("fasten-mate").hidden = !importedMate;
@@ -2388,6 +2391,14 @@ function partKind(id) {
 
 function updateMotionFields() {
   const e = byId("cad-form").elements;
+  const belt = e.kind.value === "belt";
+  byId("belt-motion-hint").hidden = !belt;
+  byId("motion-group-option").hidden = belt || selectedBodyNames().length < 2;
+  byId("apply-part-motion").textContent = belt ? "Pick pulley joints" : "Apply";
+  const body = e.part.value;
+  const hasMass = !belt && body.startsWith("cad_") &&
+    !!editableParts.get(body)?.body.querySelector(':scope > geom[type="box"][mass]');
+  e.mass.disabled = e.mass.closest("label").hidden = !hasMass;
   byId("motion-axis-presets").hidden = !["hinge", "slide"].includes(e.kind.value);
   for (const input of [e.axis, e.pivot]) {
     input.disabled = !["hinge", "slide"].includes(e.kind.value);
@@ -2404,7 +2415,7 @@ function fillPartForm() {
   const id = partId(e.part.value);
   if (id < 1) return;
   const joint = model.body_jntnum[id] ? model.body_jntadr[id] : -1;
-  e.kind.value = partKind(id) || "hinge";
+  e.kind.value = visibleBelts.some(belt => belt.body === id) ? "belt" : partKind(id) || "hinge";
   e.kind.querySelector('[value="free"]').disabled = model.body_parentid[id] !== 0;
   e.axis.value = joint >= 0 && [2, 3].includes(model.jnt_type[joint])
     ? model.jnt_axis.slice(joint * 3, joint * 3 + 3).join(" ") : "1 0 0";
@@ -2426,8 +2437,8 @@ function openPartForm(name) {
   if ([...form.elements.part.options].some(option => option.value === name)) form.elements.part.value = name;
   fillPartForm();
   const group = selectedBodyNames().length > 1;
-  byId("motion-group-option").hidden = !group;
   form.elements.group.checked = group;
+  updateMotionFields();
   byId("cad-error").textContent = "";
   byId("cad-part").showModal();
 }
@@ -2509,6 +2520,12 @@ byId("cad-form").onsubmit = async event => {
   try {
     const e = event.currentTarget.elements;
     const name = e.part.value, kind = e.kind.value;
+    if (kind === "belt") {
+      if (byId("setup-powered-belt").disabled) throw Error("Set up two pulley hinges before assigning belt motion.");
+      byId("cad-part").close();
+      startBeltPicking({body:name});
+      return;
+    }
     const names = e.group.checked ? selectedBodyNames() : [name];
     let next = files;
     for (const body of names) {
