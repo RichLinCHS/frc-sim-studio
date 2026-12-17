@@ -14,7 +14,7 @@ import {deformableCylinders, makeDeformable} from "./deformable-parts.js";
 import {attachHardware, fastenImportedMate, stabilizeIntakeFixtures} from "./attach-hardware.js";
 import {insertImportedSolids, missingSolidShapes} from "./solid-shapes.js";
 import {designateGamePiece, importedPieceName, saveGamePieceSpawn} from "./game-piece.js";
-import {deleteClickedShape, deletePart, detachClickedShape, reframeShaft, seedShaftInertia} from "./part-edit.js";
+import {deleteClickedShape, deletePart, deleteSelectedShapes, detachClickedShape, reframeShaft, seedShaftInertia} from "./part-edit.js";
 import "./style.css";
 
 const byId = id => document.getElementById(id);
@@ -753,8 +753,11 @@ byId("save").onclick = () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
-async function applyTransmission(fields, dialog, motor = false, belt = null) {
-  let next = changeRatio(files, entry, fields.driver.value, fields.driven.value, fields.ratio.value, fields.reverse.checked);
+async function applyTransmission(fields, dialog, motor = false, belt = null, group = []) {
+  let next = files;
+  for (const driven of group.length ? group : [fields.driven.value]) {
+    next = changeRatio(next, entry, fields.driver.value, driven, fields.ratio.value, fields.reverse.checked);
+  }
   if (motor) next = addKraken(next, entry, fields.driver.value, fields.motorName.value, Number(fields.motorRatio.value), 40);
   if (belt) {
     const driver = physics.mj_name2id(model, physics.mjtObj.mjOBJ_JOINT.value, fields.driver.value);
@@ -775,7 +778,7 @@ async function applyTransmission(fields, dialog, motor = false, belt = null) {
   dialog?.close();
   if (await rebuildProject(next, "Applying the transmission ratio")) {
     message(motor ? "Belt and Kraken added. Set the motor voltage and press Run."
-      : belt ? "Belt drive added. Press Run to see belt travel." : "Ratio applied. Set the motor voltage and press Run.");
+      : belt ? "Belt drive added. Press Run to see belt travel." : group.length ? "Ratio applied to " + group.length + " selected hinges." : "Ratio applied. Set the motor voltage and press Run.");
   } else {
     dialog?.showModal();
   }
@@ -810,18 +813,23 @@ function openJointTransmission(joint, belt = false, beltBody = null) {
   fields.reverse.checked = belt ? false : ratioForm.elements.reverse.checked;
   fields.addMotor.checked = false;
   fields.beltDiameter.disabled = !belt;
+  const groupAvailable = !belt && selectedDriveJoints().length > 1;
+  byId("transmission-group-option").hidden = !groupAvailable;
+  fields.group.checked = groupAvailable;
   byId("joint-transmission-error").textContent = "";
   transmissionForm.onchange();
   transmissionDialog.showModal();
 }
 
 transmissionForm.onchange = () => {
-  const {driver, driven, addMotor, motorName, motorRatio} = transmissionForm.elements;
+  const {driver, driven, addMotor, motorName, motorRatio, group} = transmissionForm.elements;
+  byId("single-driven-joint").hidden = group.checked;
+  driven.disabled = group.checked;
   const withMotor = settingUpBelt && addMotor.checked;
   byId("belt-motor-fields").hidden = motorName.disabled = motorRatio.disabled = !withMotor;
   const save = byId("save-joint-transmission");
-  const assigned = !!driver.value && !!driven.value;
-  save.disabled = settingUpBelt && !assigned;
+  const assigned = !!driver.value && (!!driven.value || group.checked);
+  save.disabled = (settingUpBelt || group.checked) && !assigned;
   save.textContent = settingUpBelt ? "Add belt drive" : assigned ? "Add transmission" : "Save setup";
 };
 byId("cancel-joint-transmission").onclick = () => transmissionDialog.close();
@@ -829,9 +837,11 @@ transmissionForm.onsubmit = async event => {
   event.preventDefault();
   const fields = transmissionForm.elements;
   try {
-    if (fields.driver.value && fields.driven.value) {
+    const group = fields.group.checked ? selectedDriveJoints().filter(name => name !== fields.driver.value) : [];
+    if (group.length) checkUnassignedDrivenJoints(group);
+    if (fields.driver.value && (fields.driven.value || group.length)) {
       await applyTransmission(fields, transmissionDialog, settingUpBelt && fields.addMotor.checked,
-        settingUpBelt ? {body:motionBeltBody} : null);
+        settingUpBelt ? {body:motionBeltBody} : null, group);
       return;
     }
     for (const role of ["driver", "driven", "ratio"]) ratioForm.elements[role].value = fields[role].value;
@@ -1242,6 +1252,26 @@ byId("detach-shape").onclick = async () => {
 };
 byId("delete-part").onclick = () => openDeleteDialog(false);
 
+byId("delete-selected-parts").onclick = () => {
+  const selected = [...selectedParts.values()];
+  const whole = new Set(selected.filter(item => !item.shape).map(item => item.name));
+  const covered = id => {
+    for (; id > 0; id = model.body_parentid[id]) {
+      const name = physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, id);
+      if (whole.has(name)) return true;
+    }
+    return false;
+  };
+  const bodies = [...whole].filter(name => !covered(model.body_parentid[partId(name)]));
+  const shapes = selected.filter(item => item.shape && !covered(partId(item.name))).map(item => item.shape);
+  partToDelete = {bodies, shapes};
+  byId("delete-part-heading").textContent = "Delete selected parts?";
+  byId("delete-part-description").textContent = "Remove " + bodies.length + " whole bodies and " + shapes.length + " individual shapes.";
+  byId("delete-part-impact").textContent = "Whole-body deletion includes child bodies and their linked motors or constraints. Undo can restore the batch.";
+  byId("delete-part-error").textContent = "";
+  deletePartDialog.showModal();
+};
+
 function openDeleteDialog(onlyShape) {
   if (!selectedPart || (onlyShape && !clickedShape)) return;
   partToDelete = {name:selectedPart, shape:onlyShape ? clickedShape : null};
@@ -1261,11 +1291,18 @@ byId("cancel-delete-part").onclick = () => deletePartDialog.close();
 byId("delete-part-form").onsubmit = async event => {
   event.preventDefault();
   try {
-    const next = partToDelete.shape ? deleteClickedShape(files, entry, partToDelete.shape) :
-      deletePart(files, entry, partToDelete.name);
+    const batch = !!partToDelete.bodies;
+    let next;
+    if (batch) {
+      next = deleteSelectedShapes(files, entry, partToDelete.shapes);
+      for (const body of partToDelete.bodies) next = deletePart(next, entry, body);
+    } else {
+      next = partToDelete.shape ? deleteClickedShape(files, entry, partToDelete.shape) :
+        deletePart(files, entry, partToDelete.name);
+    }
     deletePartDialog.close();
     if (await rebuildProject(next, "Deleting selected geometry")) {
-      message((partToDelete.shape ? "Shape deleted." : "Part deleted.") + " Use Undo to restore it.");
+      message((batch ? "Selected parts deleted." : partToDelete.shape ? "Shape deleted." : "Part deleted.") + " Use Undo to restore the edit.");
     } else deletePartDialog.showModal();
   } catch (error) {
     if (!deletePartDialog.open) deletePartDialog.showModal();
@@ -1326,6 +1363,7 @@ function selectPart(name, shape = null, joint = null) {
   byId("part-actions").hidden = !editable && !importedMate;
   byId("collision-add").hidden = !editableParts.has(name);
   byId("mark-solid").hidden = !editableParts.has(name);
+  byId("delete-selected-parts").hidden = selectedParts.size < 2;
   byId("delete-part").hidden = !editableParts.has(name);
   byId("delete-shape").hidden = !shape || !editableParts.has(name);
   byId("detach-shape").hidden = byId("delete-shape").hidden;
@@ -2533,12 +2571,33 @@ function selectedDriveJoints() {
   return [...new Set(selectedBodyNames().map(drivingHinge).filter(Boolean))];
 }
 
+function checkUnassignedDrivenJoints(joints) {
+  for (const document of modelDocuments(files, entry).values()) {
+    for (const relation of document.querySelectorAll("equality > joint[joint1]")) {
+      const joint = relation.getAttribute("joint1");
+      if (joints.includes(joint)) throw Error(joint + " already has a transmission. Remove it from the group to preserve the existing link.");
+    }
+  }
+}
+
+const motorFields = byId("motor-form").elements;
+motorFields.separate.onchange = () => {
+  if (motorFields.separate.checked) motorFields.group.checked = false;
+  motorFields.shaft.disabled = motorFields.separate.checked;
+};
+motorFields.group.onchange = () => {
+  if (motorFields.group.checked) motorFields.separate.checked = false;
+  motorFields.shaft.disabled = motorFields.separate.checked;
+};
+
 function openMotorForm(shaft, source) {
   byId("motor-error").textContent = "";
   const controls = byId("motor-form").elements;
   const joints = selectedDriveJoints();
-  byId("motor-group-option").hidden = joints.length < 2;
+  byId("motor-group-option").hidden = byId("motor-separate-option").hidden = joints.length < 2;
   controls.group.checked = joints.length > 1;
+  controls.separate.checked = false;
+  controls.shaft.disabled = false;
   controls.shaft.value = shaft || joints[0] || "";
   controls.reduction.value = "";
   controls.limit.value = "";
@@ -2567,17 +2626,15 @@ byId("motor-form").onsubmit = async event => {
   event.preventDefault();
   try {
     const e = event.currentTarget.elements;
-    let next = addKraken(files, entry, e.shaft.value, e.name.value, Number(e.reduction.value), e.limit.value ? Number(e.limit.value) : 40);
+    let next = files;
+    const targets = e.separate.checked ? selectedDriveJoints() : [e.shaft.value];
+    for (const [index, joint] of targets.entries()) {
+      const name = targets.length > 1 ? e.name.value.trim() + "_" + (index + 1) : e.name.value;
+      next = addKraken(next, entry, joint, name, Number(e.reduction.value), e.limit.value ? Number(e.limit.value) : 40);
+    }
     const driven = e.group.checked ? selectedDriveJoints().filter(name => name !== e.shaft.value) : [];
     if (driven.length) {
-      const xml = modelDocuments(files, entry);
-      for (const document of xml.values()) {
-        for (const relation of document.querySelectorAll("equality > joint[joint1]")) {
-          if (driven.includes(relation.getAttribute("joint1"))) {
-            throw Error(relation.getAttribute("joint1") + " already has a transmission. Choose it as the powered joint or clear the group option.");
-          }
-        }
-      }
+      checkUnassignedDrivenJoints(driven);
       const id = name => physics.mj_name2id(model, physics.mjtObj.mjOBJ_JOINT.value, name);
       const axis = name => new THREE.Vector3().fromArray(data.xaxis, id(name) * 3);
       for (const name of driven) {
@@ -2587,7 +2644,7 @@ byId("motor-form").onsubmit = async event => {
     byId("motor").close();
     if (await rebuildProject(next, "Adding a Kraken motor")) {
       message(driven.length ? "One Kraken now drives " + (driven.length + 1) + " linked hinges."
-        : "Motor added. Set its voltage and press Run.");
+        : targets.length > 1 ? "Added " + targets.length + " Krakens to selected hinges." : "Motor added. Set its voltage and press Run.");
     }
     else byId("motor").showModal();
   } catch (error) {

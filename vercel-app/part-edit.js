@@ -90,23 +90,33 @@ export function deletePart(files, entry, name) {
 }
 
 export function deleteClickedShape(files, entry, selection) {
+  return deleteSelectedShapes(files, entry, [selection]);
+}
+
+export function deleteSelectedShapes(files, entry, selections) {
+  if (!selections.length) return files;
   const documents = modelDocuments(files, entry);
-  const {body, path} = locateBody(documents, selection.body);
-  const geoms = [...body.querySelectorAll("geom")].filter(node => node.closest("body") === body);
-  const shape = (selection.name && geoms.find(node => node.getAttribute("name") === selection.name)) ||
-    (geoms.length === selection.count && !geoms[selection.index]?.hasAttribute("name") ? geoms[selection.index] : null);
-  if (!shape) throw Error("Could not match the clicked shape to editable geometry.");
-  const proxy = selection.proxy && geoms.find(node => node.getAttribute("name") === selection.proxy);
-  const names = new Set([shape.getAttribute("name"), proxy?.getAttribute("name")].filter(Boolean));
+  const targets = selections.map(selection => {
+    const {body, path} = locateBody(documents, selection.body);
+    const geoms = [...body.querySelectorAll("geom")].filter(node => node.closest("body") === body);
+    const shape = (selection.name && geoms.find(node => node.getAttribute("name") === selection.name)) ||
+      (geoms.length === selection.count && !geoms[selection.index]?.hasAttribute("name") ? geoms[selection.index] : null);
+    if (!shape) throw Error("Could not match the clicked shape to editable geometry.");
+    const proxy = selection.proxy && geoms.find(node => node.getAttribute("name") === selection.proxy);
+    return {shape, proxy, path};
+  });
+  const names = new Set(targets.flatMap(({shape, proxy}) => [shape.getAttribute("name"), proxy?.getAttribute("name")]).filter(Boolean));
   if (names.size) for (const xml of documents.values()) {
     if ([...xml.querySelectorAll("[geom], [geom1], [geom2], [objname][objtype=geom], [refname][reftype=geom]")]
       .some(node => ["geom", "geom1", "geom2", "objname", "refname"].some(key => names.has(node.getAttribute(key))))) {
       throw Error("This shape is used by a contact, tendon, or sensor. Remove that reference first.");
     }
   }
-  shape.remove();
-  proxy?.remove();
-  return saveDocuments(files, documents, [path]);
+  for (const {shape, proxy} of targets) {
+    shape.remove();
+    proxy?.remove();
+  }
+  return saveDocuments(files, documents, new Set(targets.map(target => target.path)));
 }
 
 export function detachClickedShape(files, entry, selection, pose) {
