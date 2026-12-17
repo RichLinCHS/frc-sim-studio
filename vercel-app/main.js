@@ -44,7 +44,7 @@ let orbit;
 const rotation = new THREE.Matrix4();
 const raycaster = new THREE.Raycaster();
 const cursor = new THREE.Vector2();
-let beltDriver = null;
+let beltDriver = null, poweredBeltPick = null;
 const undoEdits = [], redoEdits = [];
 const historyLimit = 20;
 
@@ -794,10 +794,10 @@ const transmissionDialog = byId("joint-transmission");
 const transmissionForm = byId("joint-transmission-form");
 
 let settingUpBelt = false, motionBeltBody = null;
-byId("setup-powered-belt").onclick = () => openJointTransmission("", true);
-byId("power-selected-belt").onclick = () => openJointTransmission("", true, selectedPart);
+byId("setup-powered-belt").onclick = () => startBeltPicking({body:null});
+byId("power-selected-belt").onclick = () => startBeltPicking({body:selectedPart});
 
-function openJointTransmission(joint, belt = false, beltBody = null) {
+function openJointTransmission(joint, belt = false, beltBody = null, driven = "") {
   settingUpBelt = belt;
   motionBeltBody = beltBody;
   byId("joint-transmission-title").textContent = belt ? "Set up powered belt" : "Add power transmission";
@@ -808,7 +808,11 @@ function openJointTransmission(joint, belt = false, beltBody = null) {
     fields[role].replaceChildren(new Option("Unassigned", ""), ...options);
   }
   fields.driver.value = joint;
-  fields.driven.value = "";
+  fields.driven.value = driven;
+  byId("single-driving-joint").hidden = belt;
+  const endpoints = byId("picked-belt-joints");
+  endpoints.hidden = !belt;
+  endpoints.textContent = joint + " → " + driven;
   fields.ratio.value = ratioForm.elements.ratio.value || "1:1";
   fields.reverse.checked = belt ? false : ratioForm.elements.reverse.checked;
   fields.addMotor.checked = false;
@@ -823,7 +827,7 @@ function openJointTransmission(joint, belt = false, beltBody = null) {
 
 transmissionForm.onchange = () => {
   const {driver, driven, addMotor, motorName, motorRatio, group} = transmissionForm.elements;
-  byId("single-driven-joint").hidden = group.checked;
+  byId("single-driven-joint").hidden = settingUpBelt || group.checked;
   driven.disabled = group.checked;
   const withMotor = settingUpBelt && addMotor.checked;
   byId("belt-motor-fields").hidden = motorName.disabled = motorRatio.disabled = !withMotor;
@@ -1830,6 +1834,7 @@ function setSelectionMode(enabled) {
   if (orbit) orbit.enabled = !enabled && !foamMode;
   if (!enabled) {
     beltDriver = null;
+    poweredBeltPick = null;
     viewport.classList.remove("picking-belt");
     byId("pick-belt").textContent = "Pick belt pulleys";
     byId("belt-pick-status").hidden = true;
@@ -2332,18 +2337,25 @@ function pickPart(event) {
 }
 
 byId("pick-belt").onclick = () => {
-  if (beltDriver !== null) {
-    setSelectionMode(false);
-    return;
-  }
+  if (beltDriver !== null) setSelectionMode(false);
+  else startBeltPicking();
+};
+
+function startBeltPicking(powered = null) {
   setSelectionMode(true);
   beltDriver = "";
+  poweredBeltPick = powered;
+  if (powered) {
+    byId("show-joints").checked = true;
+    byId("show-joints").dispatchEvent(new Event("change"));
+    viewport.scrollIntoView({block:"nearest"});
+  }
   viewport.classList.add("picking-belt");
   byId("pick-belt").textContent = "Cancel belt selection";
   const status = byId("belt-pick-status");
   status.hidden = false;
-  status.textContent = "Click the driving pulley or shaft.";
-};
+  status.textContent = powered ? "Click the driving joint in the viewport." : "Click the driving pulley or shaft.";
+}
 
 function pickBeltEndpoint(name, joint = drivingHinge(name)) {
   const status = byId("belt-pick-status");
@@ -2353,7 +2365,13 @@ function pickBeltEndpoint(name, joint = drivingHinge(name)) {
   }
   if (!beltDriver) {
     beltDriver = joint;
-    status.textContent = "Driver: " + name + ". Click the driven pulley or shaft.";
+    status.textContent = "Driver: " + name + (poweredBeltPick ? ". Click the driven joint." : ". Click the driven pulley or shaft.");
+    return;
+  }
+  if (poweredBeltPick) {
+    const driver = beltDriver, {body} = poweredBeltPick;
+    setSelectionMode(false);
+    openJointTransmission(driver, true, body, joint);
     return;
   }
   ratioForm.elements.driver.value = beltDriver;
