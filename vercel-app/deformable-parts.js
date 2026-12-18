@@ -55,6 +55,34 @@ function addElement(parent, tag, attributes) {
   return node;
 }
 
+export function addFoamFlex(root, body, collider, modulus = 42000) {
+  const [radius, half] = collider.getAttribute("size").trim().split(/\s+/).map(Number);
+  const mass = Number(collider.getAttribute("mass")) || .22;
+  const mesh = cylinderMesh(radius, half, 16, 7, .20);
+  const flex = addElement(body, "flexcomp", {
+    name:"frc_foam_" + body.getAttribute("name") + "_" + body.querySelectorAll("flexcomp").length, type:"direct", dim:3, radius:".0004",
+    mass:mass*.8, rgba:".95 .45 .07 1", pos:collider.getAttribute("pos") || "0 0 0",
+    quat:collider.getAttribute("quat") || "1 0 0 0",
+    point:mesh.point, element:mesh.element
+  });
+  addElement(flex, "elasticity", {young:modulus, poisson:".25", damping:".002"});
+  addElement(flex, "contact", {contype:"1", conaffinity:"15", condim:"3", selfcollide:"none",
+    friction:"1.1 .01 .001", solref:".004 1", solimp:".99 .999 .001 .5 2"});
+  addElement(flex, "pin", {id:mesh.pins});
+  collider.setAttribute("size", radius*.20 + " " + half*.90);
+  if (collider.hasAttribute("mass")) collider.setAttribute("mass", mass*.2);
+  for (const [key,value] of Object.entries({contype:"1", conaffinity:"15", group:"4", rgba:"0 0 0 0",
+    priority:"3", solref:".004 1", solimp:".99 .999 .001 .5 2"})) collider.setAttribute(key,value);
+  configureFlexModel(root, .00025);
+}
+
+function configureFlexModel(root, maxStep) {
+  const option = root.querySelector(":scope > option") || addElement(root, "option", {});
+  option.setAttribute("integrator", "discrete");
+  const timestep = Number(option.getAttribute("timestep"));
+  option.setAttribute("timestep", timestep > 0 ? Math.min(timestep, maxStep) : maxStep);
+}
+
 export function makeDeformable(engine, model, files, entry, body, foam, modulus) {
   if (!Number.isFinite(modulus) || modulus <= 0) throw Error("Enter a positive elastic modulus.");
   const cylinders = deformableCylinders(model, body);
@@ -69,7 +97,7 @@ export function makeDeformable(engine, model, files, entry, body, foam, modulus)
   if (!authored) throw Error("Could not match this part to a body in the model files.");
   const authoredGeoms = [...authored.querySelectorAll("geom")].filter(node => node.closest("body") === authored);
   const all = partContacts(model, body).all;
-  const visuals = authoredGeoms.filter(node => node.getAttribute("type") === "mesh" &&
+  const visuals = authoredGeoms.filter(node => foam || node.getAttribute("type") === "mesh" &&
     (authoredGeoms.length === 2 || /wheel|tire|tread|foam/i.test(
       [node.getAttribute("name"), node.getAttribute("mesh")].join(" "))));
   const changed = new Set([entry, bodyPath]);
@@ -81,12 +109,24 @@ export function makeDeformable(engine, model, files, entry, body, foam, modulus)
     if (!collider) throw Error("Could not match the cylinder to its editable XML geometry.");
     const radius = model.geom_size[id * 3], half = model.geom_size[id * 3 + 1];
     if (Math.min(radius, half) < .001) throw Error("Deformable cylinders need a radius and half-length of at least 1 mm.");
-    const core = foam ? .20 : .58;
-    const mesh = cylinderMesh(radius, half, foam ? 16 : 12, foam ? 7 : 1, core);
-    const mass = Number(collider.getAttribute("mass")) || (foam ? .22 : .055);
+    if (foam) {
+      collider.setAttribute("size", radius + " " + half);
+      for (const attr of ["fromto","euler","axisangle","xyaxes","zaxis"]) collider.removeAttribute(attr);
+      // The compiled pose is body-relative, while a geom inside a frame is frame-relative.
+      authored.appendChild(collider);
+      collider.setAttribute("pos", model.geom_pos.slice(id*3,id*3+3).join(" "));
+      collider.setAttribute("quat", model.geom_quat.slice(id*4,id*4+4).join(" "));
+      addFoamFlex(docs.get(entry).documentElement, authored, collider, modulus);
+      const visualIndex = visuals.indexOf(collider);
+      if (visualIndex >= 0) visuals.splice(visualIndex, 1);
+      continue;
+    }
+    const core = .58;
+    const mesh = cylinderMesh(radius, half, 12, 1, core);
+    const mass = Number(collider.getAttribute("mass")) || .055;
     const flex = addElement(authored, "flexcomp", {
       name: "frc_flex_" + name + "_" + id, type: "direct", dim: 3, radius: ".0004", mass: mass * .8,
-      rgba: foam ? ".95 .45 .07 1" : ".13 .25 .66 1",
+      rgba: ".13 .25 .66 1",
       pos: model.geom_pos.slice(id * 3, id * 3 + 3).join(" "),
       quat: model.geom_quat.slice(id * 4, id * 4 + 4).join(" "),
       point: mesh.point, element: mesh.element
@@ -120,12 +160,7 @@ export function makeDeformable(engine, model, files, entry, body, foam, modulus)
     geom.setAttribute("rgba", "0 0 0 0");
     geom.removeAttribute("material");
   }
-  const main = docs.get(entry);
-  const root = main.documentElement;
-  const option = root.querySelector(":scope > option") || addElement(root, "option", {});
-  option.setAttribute("integrator", "discrete");
-  const timestep = Number(option.getAttribute("timestep"));
-  option.setAttribute("timestep", timestep > 0 ? Math.min(timestep, .0005) : .0005);
+  configureFlexModel(docs.get(entry).documentElement, foam ? .00025 : .0005);
   const next = {...files};
   const serializer = new XMLSerializer();
   for (const path of changed) next[path] = strToU8(serializer.serializeToString(docs.get(path)));

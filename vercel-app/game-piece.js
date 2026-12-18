@@ -1,3 +1,4 @@
+import {addFoamFlex} from "./deformable-parts.js";
 import {strToU8} from "fflate";
 import {modelDocuments} from "./model.js";
 import {solidShapeAttributes} from "./solid-shapes.js";
@@ -98,6 +99,15 @@ export function designateGamePiece(files, entry, name, placement, shape) {
     }
   }
   for (const [key, value] of Object.entries(attrs)) collider.setAttribute(key, value);
+  if (shape.type === "cylinder") {
+    for (const geom of body.querySelectorAll("geom")) {
+      if (geom === collider) continue;
+      geom.setAttribute("group","4");
+      geom.setAttribute("rgba","0 0 0 0");
+      geom.removeAttribute("material");
+    }
+    addFoamFlex(root, body, collider);
+  }
   const custom = root.querySelector(":scope > custom") || root.appendChild(main.createElement("custom"));
   const record = custom.querySelector('text[name="frc_imported_game_piece"]') || custom.appendChild(main.createElement("text"));
   record.setAttribute("name", "frc_imported_game_piece");

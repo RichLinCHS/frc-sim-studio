@@ -10,7 +10,7 @@ import {mountImportPage} from "./import-page.js";
 import starter from "./starter.xml?raw";
 import {plateEstimate, readPlateSettings, samplePlateContact, savePlateSettings} from "./plate-load.js";
 import {addCollisionShapes, enableFloorContact} from "./collision-setup.js";
-import {deformableCylinders, makeDeformable} from "./deformable-parts.js";
+import {addFoamFlex, deformableCylinders, makeDeformable} from "./deformable-parts.js";
 import {attachHardware, fastenImportedMate, stabilizeIntakeFixtures} from "./attach-hardware.js";
 import {insertImportedSolids, missingSolidShapes} from "./solid-shapes.js";
 import {designateGamePiece, importedPieceName, saveGamePieceSpawn} from "./game-piece.js";
@@ -570,7 +570,19 @@ byId("reset").onclick = () => {
   physics.mj_forward(model, data);
   for (const item of motors) item.slider.value = 0;
   byId("piece-force").value = 0;
-  byId("piece-force").oninput({target:byId("piece-force")});
+  byId("deform-game-piece").onclick = async () => {
+  if (foamBody < 0) return;
+  try {
+    const next = makeDeformable(physics, model, files, entry, foamBody, true, 42000);
+    if (await rebuildProject(next, "Building the deformable game piece")) {
+      message("Foam deformation enabled. Watch Max deformation as it contacts the mechanism.");
+    }
+  } catch (error) {
+    message("Could not enable foam deformation. " + (error.message || String(error)), true);
+  }
+};
+
+byId("piece-force").oninput({target:byId("piece-force")});
   carry = 0;
   syncPose();
   readings();
@@ -1862,6 +1874,7 @@ function setupFoamDrag() {
   byId("piece-force").value = 0;
   byId("piece-force-value").value = "0 N";
   byId("add-foam").hidden = foamBody >= 0;
+  byId("deform-game-piece").hidden = foamBody < 0 || flexDrawn.some(flex => flex.body === foamBody);
   setFoamMode(false);
 }
 
@@ -2016,9 +2029,10 @@ byId("add-foam").onclick = async () => {
     const foam = add(worldbody, "body", {name,
       pos:`${center.x} ${bounds.isEmpty() ? -.2 : bounds.min.y-.14} ${floor+.0763}`});
     add(foam, "freejoint", {name});
-    add(foam, "geom", {name:name + "_cylinder", type:"cylinder", size:".0762 .2286",
+    const collider = add(foam, "geom", {name:name + "_cylinder", type:"cylinder", size:".0762 .2286",
       quat:".70710678 0 .70710678 0", mass:".22", rgba:".95 .47 .1 1",
       priority:"2", solref:".025 1", solimp:".15 .72 .022 .5 2", contype:"1", conaffinity:"7"});
+    addFoamFlex(root, foam, collider);
     const rootCustom = root.querySelector(":scope > custom") || root.appendChild(xml.createElement("custom"));
     const marker = rootCustom.querySelector('text[name="frc_imported_game_piece"]') ||
       add(rootCustom, "text", {name:"frc_imported_game_piece"});
@@ -2144,7 +2158,7 @@ async function convertGamePiece(name, confirmDetach = false) {
     if (confirmDetach) detachPieceDialog.close();
     if (await rebuildProject(next, "Setting up the imported game piece")) {
       setFoamMode(true);
-      message(name.replaceAll("_", " ") + " is now a movable game piece with solid contact.");
+      message(name.replaceAll("_", " ") + (cylinder ? " is now a deformable foam game piece." : " is now a movable game piece with solid contact."));
     } else if (confirmDetach) detachPieceDialog.showModal();
   } catch (error) {
     if (confirmDetach) {
