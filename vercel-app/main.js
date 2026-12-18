@@ -523,12 +523,14 @@ function animate(now) {
   previous = now;
   if (byId("studio-page").hidden) return;
   if (model && running) {
-    carry += elapsed;
+    carry = Math.min(carry + elapsed, Math.max(.04, timestep));
     const force = Number(byId("piece-force").value);
     const axis = Number(byId("piece-force-axis").value);
     const index = foamBody * 6 + Math.abs(axis) - 1;
     const step = () => physics.mj_step(model, data);
+    const stepDeadline = performance.now() + 8;
     for (let n = 0; carry >= timestep && n < 80; n++, carry -= timestep) {
+      if (n > 0 && performance.now() >= stepDeadline) break;
       if (partDrag) applyPartDragForce();
       if (foamBody >= 0 && force) {
         const applied = data.xfrc_applied[index];
@@ -1067,7 +1069,9 @@ function prepareIntakeDrives(files, entry, model) {
   if (pivotBody !== "intake_plate") return unchanged;
 
   const documents = modelDocuments(files, entry);
-  const motorJoints = new Set(), occupied = new Set(), namedMotors = disabledAutoMotors(documents.get(entry));
+  const pivotMotors = ["Pivot_Kraken_1", "Pivot_Kraken_4"];
+  const motorJoints = new Set(), occupied = new Set(), namedMotors = new Set();
+  const disabled = disabledAutoMotors(documents.get(entry));
   for (const xml of documents.values()) {
     for (const motor of xml.querySelectorAll("actuator > *")) {
       motorJoints.add(motor.getAttribute("joint"));
@@ -1079,13 +1083,44 @@ function prepareIntakeDrives(files, entry, model) {
     }
   }
   let next = files, notice = "";
-  const pivotMotors = ["Pivot_Kraken_1", "Pivot_Kraken_4"];
-  if (!motorJoints.has(pivot) && !occupied.has(pivot) && pivotMotors.every(name => !namedMotors.has(name))) {
-    for (const name of pivotMotors) next = addKraken(next, entry, pivot, name, 25, 40);
+  const root = documents.get(entry);
+  const legacyPivot = root.querySelector('actuator > general[name="pivot"][joint="left_pivot_shaft_joint"][gear="1"]');
+  const repairsLegacyPivot = legacyPivot && pivotMotors.every(name => disabled.has(name));
+  if (!motorJoints.has(pivot) && !occupied.has(pivot) && pivotMotors.every(name =>
+      !namedMotors.has(name) && (repairsLegacyPivot || !disabled.has(name)))) {
+    if (repairsLegacyPivot) {
+      next = deleteMotor(next, entry, "pivot");
+      const repaired = modelDocuments(next, entry).get(entry);
+      const record = repaired.querySelector('custom > text[name="frc_disabled_auto_motors"]');
+      record.setAttribute("data", JSON.stringify([...disabledAutoMotors(repaired)]
+        .filter(name => !pivotMotors.includes(name))));
+      const option = repaired.querySelector('option[integrator="discrete"][timestep="0.00025"]');
+      if (option && repaired.querySelector('body[name="foam_piece"] > flexcomp')) {
+        option.setAttribute("timestep", ".001");
+        notice += " Applied the tested 1 ms step for this saved intake.";
+      }
+      next = {...next, [entry]: strToU8(new XMLSerializer().serializeToString(repaired))};
+      notice += " Replaced the motor on the uncoupled pivot shaft.";
+    }
+    // The CAD placeholder limits the total hinge effort to 1 N·m.
+    for (const [path, xml] of modelDocuments(next, entry)) {
+      const hinge = xml.querySelector('body[name="intake_plate"] > joint[name="pivot"]');
+      if (hinge?.getAttribute("actuatorfrcrange")?.trim().split(/\s+/).join(" ") === "-1 1") {
+        hinge.removeAttribute("actuatorfrcrange");
+        hinge.removeAttribute("actuatorfrclimited");
+        next = {...next, [path]: strToU8(new XMLSerializer().serializeToString(xml))};
+      }
+    }
+    const pivotId = IDs.get(pivot);
+    const deployGear = model.jnt_limited[pivotId] && model.jnt_range[2 * pivotId + 1] <= 0 ? -25 : 25;
+    for (const name of pivotMotors) {
+      next = addKraken(next, entry, pivot, name, 25, 40);
+      if (deployGear < 0) next = retargetMotor(next, entry, name, pivot, deployGear);
+    }
     notice += " Added two pivot Krakens at 25:1.";
   }
   const motorName = "Roller_Kraken_3";
-  if (!namedMotors.has(motorName) && [rollerDrive, ...rollers].every(name => !motorJoints.has(name) && !occupied.has(name))) {
+  if (!namedMotors.has(motorName) && !disabled.has(motorName) && [rollerDrive, ...rollers].every(name => !motorJoints.has(name) && !occupied.has(name))) {
     const kinematics = new physics.MjData(model);
     try {
       physics.mj_kinematics(model, kinematics);
