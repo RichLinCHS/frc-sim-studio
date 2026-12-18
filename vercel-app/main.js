@@ -709,15 +709,17 @@ mountImportPage({
         : stabilizeIntakeFixtures(filesWithContacts, imported.entry);
       const hardware = prepareShaftHardware(fixtures.files, imported.entry, candidate);
       const drives = autoMotors
-        ? prepareIntakeDrives(hardware.files, imported.entry, candidate) : {files:hardware.files, notice:""};
-      if (hardware.count || fixtures.count || needsContacts || drives.notice) {
+        ? prepareImportedDrives(hardware.files, imported.entry, candidate) : {files:hardware.files, notice:""};
+      const drivesChanged = drives.files !== hardware.files;
+      if (!drivesChanged) imported.notice += drives.notice;
+      if (hardware.count || fixtures.count || needsContacts || drivesChanged) {
         progress("Applying contacts, shaft attachments, and detected motors…");
         try {
-          let rebuilt, motorNotice = drives.notice;
+          let rebuilt, motorNotice = drivesChanged ? drives.notice : "";
           try {
             rebuilt = await compileInBackground(drives.files, imported.entry, units, progress, signal);
           } catch (error) {
-            if (!drives.notice || signal.aborted || !(hardware.count || fixtures.count || needsContacts)) throw error;
+            if (!drivesChanged || signal.aborted || !(hardware.count || fixtures.count || needsContacts)) throw error;
             rebuilt = await compileInBackground(hardware.files, imported.entry, units, progress, signal);
             motorNotice = " Automatic motor setup did not compile. The mounting repairs were applied.";
           }
@@ -1045,6 +1047,66 @@ function shaftBounds(model, body) {
     bounds.union(new THREE.Box3(center.clone().sub(half), center.add(half)).applyMatrix4(transform));
   }
   return bounds;
+}
+
+function prepareImportedDrives(files, entry, candidate) {
+  const intake = prepareIntakeDrives(files, entry, candidate);
+  const docs = modelDocuments(intake.files, entry);
+  const disabled = disabledAutoMotors(docs.get(entry));
+  const powered = new Set(), coupled = new Set(), motorNames = new Set();
+  const parts = jointEditParts(intake.files, entry);
+  for (const xml of docs.values()) {
+    for (const motor of xml.querySelectorAll("actuator > *")) {
+      powered.add(motor.getAttribute("joint"));
+      motorNames.add(motor.getAttribute("name"));
+    }
+    for (const relation of xml.querySelectorAll("equality > joint")) {
+      coupled.add(relation.getAttribute("joint1"));
+      coupled.add(relation.getAttribute("joint2"));
+    }
+  }
+  const tokens = name => name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/);
+  const purpose = name => tokens(name).find(token => /^(pivot|deploy|deployment|tilt|swing|arm)$/.test(token))
+    ?.replace("deployment", "deploy");
+  const side = name => tokens(name).find(token => /^(left|right)$/.test(token));
+  const hinges = [...parts].flatMap(([bodyName, {body, joints}]) => {
+    const joint = joints[0]?.getAttribute("name");
+    const label = bodyName + " " + joint;
+    if (joints.length !== 1 || !joint ||
+        tokens(label).some(token => /^(shaft|pinion|gear|pulley|sprocket|roller|motor)$/.test(token))) return [];
+    const id = physics.mj_name2id(candidate, physics.mjtObj.mjOBJ_JOINT.value, joint);
+    return isDriveHinge(id, candidate) ? [{joint, label, id, mount:body.parentElement}] : [];
+  });
+  let next = intake.files, notice = intake.notice;
+  // Snapshot the authored drives, so two recognized housings may power one hinge.
+  for (const [name, {body}] of parts) {
+    const words = tokens(name);
+    if (!words.includes("kraken") || !words.includes("x60") || !purpose(name) ||
+        words.some(token => /^(shaft|coupler|spline|pinion|gear|mount|plate|bracket|bearing|pulley|sprocket)$/.test(token))) continue;
+    const choices = hinges.filter(({label}) => purpose(name) === purpose(label) &&
+      (!side(name) || !side(label) || side(name) === side(label)));
+    const exactSide = choices.filter(({label}) => side(name) && side(name) === side(label));
+    const matches = exactSide.length ? exactSide : choices.length ? choices : hinges.filter(({mount, label}) =>
+      mount.tagName === "body" && mount === body.parentElement && !purpose(label));
+    const motorName = "Auto_Kraken_" + name.replace(/[^a-z0-9_]+/gi, "_");
+    if (motorNames.has(motorName) || disabled.has(motorName)) continue;
+    if (matches.length !== 1) {
+      notice += " Choose a powered hinge for " + name + ".";
+      continue;
+    }
+    const {joint, id} = matches[0];
+    if (powered.has(joint)) continue;
+    if (coupled.has(joint) || candidate.jnt_actfrclimited[id]) {
+      notice += " Review the transmission or torque limit before assigning " + name + " to " + joint + ".";
+      continue;
+    }
+    next = addKraken(next, entry, joint, motorName, 1, 40);
+    if (candidate.jnt_limited[id] && candidate.jnt_range[2 * id + 1] <= 0) {
+      next = retargetMotor(next, entry, motorName, joint, -1);
+    }
+    notice += " Connected " + name + " to " + joint + " at provisional 1:1. Set the actual reduction in Edit motor.";
+  }
+  return {files:next, notice};
 }
 
 function prepareIntakeDrives(files, entry, model) {
