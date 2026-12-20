@@ -1087,8 +1087,41 @@ function joinIntakePivotPlates(files, entry, candidate) {
   } finally { pose.delete(); }
 }
 
+function connectIntakePinion(result, entry, candidate) {
+  const {files, notice} = result;
+  const pinion = "16t_steel_spur_gear__20_dp__1_2__width__splinexs_bore_";
+  const drive = "left_pully_shaft_joint", motor = "Roller_Kraken_3";
+  const parts = jointEditParts(files, entry);
+  const part = parts.get(pinion);
+  if (!part || part.joints.length || part.body.parentElement.getAttribute("name") !== "l_m_mount" ||
+      !part.body.querySelector(':scope > inertial[mass]')) return result;
+  const documents = modelDocuments(files, entry);
+  const motors = [...documents.values()].flatMap(xml => [...xml.querySelectorAll("actuator > [joint]")]);
+  const actuator = motors.find(node => node.getAttribute("name") === motor &&
+    node.getAttribute("joint") === drive && Number(node.getAttribute("gear")) === 46 / 16);
+  if (!actuator || motors.some(node => node !== actuator && node.getAttribute("joint") === drive) ||
+      [...documents.values()].some(xml => [...xml.querySelectorAll("equality > joint[joint1]")]
+        .some(node => node.getAttribute("joint1") === drive))) return result;
+  const id = physics.mj_name2id(candidate, physics.mjtObj.mjOBJ_BODY.value, pinion);
+  const driven = physics.mj_name2id(candidate, physics.mjtObj.mjOBJ_JOINT.value, drive);
+  if (id < 0 || !isDriveHinge(driven, candidate)) return result;
+  const state = new physics.MjData(candidate);
+  try {
+    physics.mj_kinematics(candidate, state);
+    const axis = new THREE.Vector3(state.xmat[9*id+1], state.xmat[9*id+4], state.xmat[9*id+7]);
+    const alignment = axis.dot(new THREE.Vector3().fromArray(state.xaxis, 3*driven));
+    if (Math.abs(alignment) < .99) return result;
+    const joint = pinion + "_joint";
+    let next = setJoint(files, entry, pinion, "fixed", "hinge", "0 1 0", "0 0 0");
+    next = changeRatio(next, entry, joint, drive, "16:46", alignment > 0);
+    next = retargetMotor(next, entry, motor, joint, alignment > 0 ? -1 : 1);
+    return {files:next, notice:notice + " Connected the roller Kraken to its 16T pinion and 46T driven gear."};
+  } finally { state.delete(); }
+}
+
 function prepareImportedDrives(files, entry, candidate) {
-  const intake = prepareIntakeDrives(files, entry, candidate);
+  const staged = prepareIntakeDrives(files, entry, candidate);
+  const intake = connectIntakePinion(staged, entry, candidate);
   const docs = modelDocuments(intake.files, entry);
   const disabled = disabledAutoMotors(docs.get(entry));
   const powered = new Set(), coupled = new Set(), motorNames = new Set();
