@@ -76,6 +76,44 @@ export function addFoamFlex(root, body, collider, modulus = 42000) {
   configureFlexModel(root, .001);
 }
 
+export function optimizeSavedFoam(files, entry) {
+  const docs = modelDocuments(files, entry);
+  const xml = docs.get(entry);
+  const marked = xml.querySelector('custom > text[name="frc_imported_game_piece"]')?.getAttribute("data");
+  if (!marked) return files;
+  const flexes = [...docs.values()].flatMap(doc => [...doc.querySelectorAll("flexcomp")]);
+  for (const flex of flexes) {
+    const body = flex.parentElement;
+    if (body.getAttribute("name") !== marked || !flex.getAttribute("name")?.startsWith("frc_foam_") ||
+        flex.getAttribute("type") !== "direct" || flex.getAttribute("dim") !== "3") continue;
+    const source = flex.getAttribute("point")?.trim().split(/\s+/).map(Number);
+    if (source?.length !== 33 * 8 * 3) continue;
+    const radius = Math.hypot(source[51], source[52]), half = Math.abs(source[2]);
+    if (!(radius > 0 && half > 0)) continue;
+    const legacy = cylinderMesh(radius, half, 16, 7, .20);
+    const pin = flex.querySelector(":scope > pin");
+    if (flex.getAttribute("point") !== legacy.point || flex.getAttribute("element") !== legacy.element ||
+        pin?.getAttribute("id") !== legacy.pins) continue;
+    const fast = cylinderMesh(radius, half, 12, 4, .20);
+    flex.setAttribute("point", fast.point);
+    flex.setAttribute("element", fast.element);
+    pin.setAttribute("id", fast.pins);
+    const option = xml.querySelector('option[integrator="discrete"]');
+    const material = flex.querySelector(":scope > elasticity");
+    const defaultFoam = Number(material?.getAttribute("young")) === 42000;
+    if (flexes.length === 1 && defaultFoam && Number(option?.getAttribute("timestep")) === .00025) {
+      option.setAttribute("timestep", ".001");
+    }
+    const writer = new XMLSerializer();
+    const next = {...files};
+    for (const [path, doc] of docs) {
+      if (doc === xml || doc === flex.ownerDocument) next[path] = strToU8(writer.serializeToString(doc));
+    }
+    return next;
+  }
+  return files;
+}
+
 function configureFlexModel(root, maxStep) {
   const option = root.querySelector(":scope > option") || addElement(root, "option", {});
   option.setAttribute("integrator", "discrete");

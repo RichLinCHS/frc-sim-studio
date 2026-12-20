@@ -12,7 +12,7 @@ import {mountImportPage} from "./import-page.js";
 import starter from "./starter.xml?raw";
 import {plateEstimate, readPlateSettings, samplePlateContact, savePlateSettings} from "./plate-load.js";
 import {addCollisionShapes, enableFloorContact} from "./collision-setup.js";
-import {addFoamFlex, deformableCylinders, makeDeformable} from "./deformable-parts.js";
+import {addFoamFlex, deformableCylinders, makeDeformable, optimizeSavedFoam} from "./deformable-parts.js";
 import {attachHardware, fastenImportedMate, stabilizeIntakeFixtures} from "./attach-hardware.js";
 import {insertImportedSolids, missingSolidShapes} from "./solid-shapes.js";
 import {designateGamePiece, importedPieceName, saveGamePieceSpawn} from "./game-piece.js";
@@ -436,6 +436,8 @@ byId("solid-view").onchange = event => {
 
 byId("show-joints").onchange = event => { byId("joint-markers").hidden = !event.target.checked; needsRender = true; };
 function pause() {
+  rateStart = 0;
+  byId("simulation-rate").hidden = true;
   running = false;
   byId("run").textContent = "Run";
 }
@@ -520,12 +522,24 @@ function readings() {
 }
 
 let previous = performance.now(), carry = 0;
+let rateStart = 0, rateSim = 0;
 function animate(now) {
   requestAnimationFrame(animate);
   const elapsed = Math.min(.04, (now - previous) / 1000);
   previous = now;
   if (byId("studio-page").hidden) return;
   if (model && running) {
+    if (!rateStart || data.time < rateSim) {
+      rateStart = now;
+      rateSim = data.time;
+    } else if (now - rateStart >= 1000) {
+      const rate = (data.time - rateSim) * 1000 / (now - rateStart);
+      const display = byId("simulation-rate");
+      display.textContent = rate.toFixed(2) + "× real time";
+      display.hidden = false;
+      rateStart = now;
+      rateSim = data.time;
+    }
     carry = Math.min(carry + elapsed, Math.max(.04, timestep));
     const force = Number(byId("piece-force").value);
     const axis = Number(byId("piece-force-axis").value);
@@ -563,7 +577,11 @@ byId("starter").onclick = () => { if (physics) starterModel(); };
 byId("run").onclick = () => {
   if (!model) return;
   if (foamMode) setFoamMode(false);
-  if (running) releasePartDrag();
+  if (running) {
+    releasePartDrag();
+    pause();
+    return;
+  }
   running = !running;
   byId("run").textContent = running ? "Pause" : "Run";
 };
@@ -687,15 +705,17 @@ mountImportPage({
       }
     }
     const savedMjcf = !!entry && /\.xml$/i.test(entry);
-    const mounted = savedMjcf ? stabilizeIntakeFixtures(files, entry) : {files, count:0};
+    const optimized = savedMjcf ? optimizeSavedFoam(files, entry) : files;
+    const mounted = savedMjcf ? stabilizeIntakeFixtures(optimized, entry) : {files, count:0};
     let result;
     try {
       result = await compileInBackground(mounted.files, entry, units, progress, signal, true, true);
+      if (optimized !== files) result.imported.notice += " Updated the saved foam roller to the faster physics mesh.";
       if (mounted.count) result.imported.notice += " Fixed " + mounted.count + " parts with fixture, chain, or sprocket mounting repairs.";
     } catch (error) {
-      if (!mounted.count || signal.aborted) throw error;
+      if (mounted.files === files || signal.aborted) throw error;
       result = await compileInBackground(files, entry, units, progress, signal, true, true);
-      result.imported.notice += " Kept the saved fixture joints because the mounting repair did not compile.";
+      result.imported.notice += " Kept the original saved model because the import updates did not compile.";
     }
     const imported = result.imported;
     let candidate = result.model || loadCompiled(physics, result.binary);
