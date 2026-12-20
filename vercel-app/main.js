@@ -1,3 +1,4 @@
+import {importCacheKey, readImportCache, writeImportCache} from "./import-cache.js";
 import {buildBeltSurfaces, existingBeltSetup, saveBeltMotion, stepWithBeltTraction, updateBeltSurfaces} from "./belt-motion.js";
 import {compileImport} from "./import-pipeline.js";
 import * as THREE from "three";
@@ -620,6 +621,9 @@ function importInWorker(payload, progress, signal) {
         } else if (data.error) {
           complete(reject, new Error(data.error));
         } else {
+          const files = {...payload.files, ...data.imported.files};
+          for (const path of data.removed) delete files[path];
+          data.imported.files = files;
           complete(resolve, data);
         }
       };
@@ -665,6 +669,21 @@ mountImportPage({
   pause,
   async open(files, entry, units, label, progress, signal) {
     const autoMotors = byId("auto-intake-motors").checked;
+    progress("Checking for a previous import…");
+    const cacheKey = await importCacheKey(files, [import.meta.url, entry, units, autoMotors]);
+    const cached = await readImportCache(cacheKey);
+    signal.throwIfAborted();
+    if (cached) {
+      let compiled;
+      try { compiled = loadCompiled(physics, cached.binary); }
+      catch { /* Recompile when the saved binary cannot be opened. */ }
+      if (compiled) {
+        progress("Drawing the cached model…");
+        openProject(cached.imported.files, cached.imported.entry, label, false, compiled);
+        message(cached.imported.notice + " Reused the previous import.");
+        return;
+      }
+    }
     const savedMjcf = !!entry && /\.xml$/i.test(entry);
     const mounted = savedMjcf ? stabilizeIntakeFixtures(files, entry) : {files, count:0};
     let result;
@@ -678,6 +697,7 @@ mountImportPage({
     }
     const imported = result.imported;
     let candidate = result.model || loadCompiled(physics, result.binary);
+    let finalBinary = result.binary;
     result = null;
     try {
       const contactModel = {...imported, files:{...imported.files}};
@@ -690,6 +710,7 @@ mountImportPage({
           try {
             const rebuilt = await compileInBackground(shafts.files, imported.entry, units, progress, signal);
             const replacement = rebuilt.model || loadCompiled(physics, rebuilt.binary);
+            finalBinary = rebuilt.binary;
             candidate.delete();
             candidate = replacement;
             imported.files = rebuilt.imported.files;
@@ -727,6 +748,7 @@ mountImportPage({
             motorNotice = " Automatic motor setup did not compile. The mounting repairs were applied.";
           }
           const replacement = rebuilt.model || loadCompiled(physics, rebuilt.binary);
+          finalBinary = rebuilt.binary;
           candidate.delete();
           candidate = replacement;
           imported.files = rebuilt.imported.files;
@@ -740,6 +762,7 @@ mountImportPage({
           if (needsContacts && (platesJoined || hardware.count || fixtures.count || drives.notice)) {
             const fallback = await compileInBackground(contactModel.files, imported.entry, units, progress, signal);
             const replacement = fallback.model || loadCompiled(physics, fallback.binary);
+            finalBinary = fallback.binary;
             candidate.delete();
             candidate = replacement;
             imported.files = fallback.imported.files;
@@ -757,6 +780,7 @@ mountImportPage({
       candidate = null;
       openProject(imported.files, imported.entry, label, false, opening);
       message(imported.notice);
+      writeImportCache(cacheKey, imported, finalBinary);
     } finally {
       candidate?.delete();
     }
