@@ -27,7 +27,7 @@ function cacheTransaction(mode, operation) {
       try {
         const transaction = db.transaction(STORE, mode);
         const result = operation(transaction.objectStore(STORE));
-        transaction.oncomplete = () => { db.close(); resolve(result.result ?? null); };
+        transaction.oncomplete = () => { db.close(); resolve(typeof result === "function" ? result() : result.result ?? null); };
         transaction.onabort = () => { db.close(); resolve(null); };
       } catch {
         db.close();
@@ -37,13 +37,48 @@ function cacheTransaction(mode, operation) {
   }).catch(() => null);
 }
 
+const CHUNK_BYTES = 8 * 1024 * 1024;
+
 export async function readImportCache(key) {
   if (!key) return null;
-  const record = await cacheTransaction("readonly", store => store.get(SLOT));
-  return record?.key === key ? record : null;
+  return cacheTransaction("readonly", store => {
+    let restore = () => null;
+    const metadata = store.get(SLOT);
+    metadata.onsuccess = () => {
+      const record = metadata.result;
+      if (record?.key !== key || !record.assets) return;
+      const reads = record.assets.map(asset => {
+        const chunks = Array.from({length:asset.count}, (_, index) => store.get(asset.first + index));
+        return () => {
+          if (chunks.some(chunk => !chunk.result)) return null;
+          const bytes = new Uint8Array(asset.size);
+          chunks.forEach((chunk, index) => bytes.set(chunk.result, index * CHUNK_BYTES));
+          return bytes;
+        };
+      });
+      restore = () => {
+        const [binary, ...files] = reads.map(read => read());
+        if (!binary || files.some(bytes => !bytes)) return null;
+        return {binary, imported: {...record.imported,
+          files:Object.fromEntries(record.assets.slice(1).map((asset, index) => [asset.path, files[index]]))}};
+      };
+    };
+    return () => restore();
+  });
 }
 
 export function writeImportCache(key, imported, binary) {
   if (!key || !binary) return;
-  void cacheTransaction("readwrite", store => store.put({key, imported, binary}, SLOT));
+  void cacheTransaction("readwrite", store => {
+    store.clear();
+    let offset = 0;
+    const assets = [[null, binary], ...Object.entries(imported.files)].map(([path, bytes]) => {
+      const first = offset;
+      for (let start = 0; start < bytes.length; start += CHUNK_BYTES) {
+        store.put(bytes.slice(start, start + CHUNK_BYTES), offset++);
+      }
+      return {path, first, count:offset-first, size:bytes.length};
+    });
+    return store.put({key, imported:{entry:imported.entry, notice:imported.notice}, assets}, SLOT);
+  });
 }
