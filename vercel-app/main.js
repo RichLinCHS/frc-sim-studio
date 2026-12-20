@@ -1291,7 +1291,10 @@ function prepareShaftHardware(sourceFiles, sourceEntry, model) {
   try {
     physics.mj_kinematics(model, pose);
     for (const [name, part] of parts) {
-      const drivePart = /(?:^|[^a-z])(?:wheel|pulley|sprocket|gear|hub|coupler|collar)(?:$|[^a-z])/i.test(name);
+      const numberedRollerWheel = Boolean(part.body.querySelector(
+        ':scope > geom[mesh="WCP_0353_001_Rev2"], :scope > geom[mesh="WCP_0354_001_Rev2_1"]'));
+      const drivePart = numberedRollerWheel ||
+        /(?:^|[^a-z])(?:wheel|pulley|sprocket|gear|hub|coupler|collar)(?:$|[^a-z])/i.test(name);
       const keyedSpacer = /spacer/i.test(name) && /hex|keyed|spline/i.test(name);
       if ((!drivePart && !keyedSpacer) ||
           /shaft|axle|bearing|mount|motor|guard|housing|gearbox|belt|chain/i.test(name) ||
@@ -1300,7 +1303,7 @@ function prepareShaftHardware(sourceFiles, sourceEntry, model) {
       if (id <= 0 || model.body_jntnum[id] > 1) continue;
       const joint = model.body_jntadr[id];
       const namedJoint = part.joints[0]?.getAttribute("name") || "";
-      const keyed = /hex|keyed|spline/i.test(name);
+      const keyed = numberedRollerWheel || /hex|keyed|spline/i.test(name);
       const lockHinge = model.body_jntnum[id] === 1 && model.jnt_type[joint] === 3 && keyed &&
         /^(?:pin_slot|cylindrical)_\d+_1$/.test(namedJoint);
       if (model.body_jntnum[id] && !lockHinge) continue;
