@@ -1165,9 +1165,33 @@ function connectIntakePinion(result, entry, candidate) {
   } finally { state.delete(); }
 }
 
+function tuneImportedIntakeDrivetrain(result, entry) {
+  const documents = modelDocuments(result.files, entry);
+  const mesh = "16t_steel_spur_gear__20_dp__1_2__width__splinexs_bore_";
+  const pinion = mesh + "_joint";
+  const driven = "left_pully_shaft_joint";
+  const usesCadPinion = [...documents.values()].some(xml =>
+    xml.querySelector('actuator > general[name="Roller_Kraken_3"][joint="' + pinion + '"]'));
+  if (!usesCadPinion) return result;
+  const shaft = "wheel_shaft_1_2__hex__30_375_in_";
+  const names = new Set([pinion, driven, ...["", "_1", "_2", "_3", "_4"].map(suffix => shaft + suffix + "_joint")]);
+  let next = result.files;
+  for (const [path, xml] of documents) {
+    const generated = [...xml.querySelectorAll('body > joint[type="hinge"][damping]')].filter(joint =>
+      names.has(joint.getAttribute("name")) && Number(joint.getAttribute("damping")) === .02 &&
+      joint.getAttribute("name") === joint.parentElement.getAttribute("name") + "_joint");
+    if (!generated.length) continue;
+    // The generic hinge damping was much too high for a fast roller drivetrain.
+    for (const joint of generated) joint.setAttribute("damping", ".002");
+    next = {...next, [path]: strToU8(new XMLSerializer().serializeToString(xml))};
+  }
+  return next === result.files ? result : {files:next,
+    notice:result.notice + " Reduced default roller shaft drag. Bearing losses are estimated."};
+}
+
 function prepareImportedDrives(files, entry, candidate) {
   const staged = prepareIntakeDrives(files, entry, candidate);
-  const intake = connectIntakePinion(staged, entry, candidate);
+  const intake = tuneImportedIntakeDrivetrain(connectIntakePinion(staged, entry, candidate), entry);
   const docs = modelDocuments(intake.files, entry);
   const disabled = disabledAutoMotors(docs.get(entry));
   const powered = new Set(), coupled = new Set(), motorNames = new Set();
