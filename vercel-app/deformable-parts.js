@@ -58,7 +58,7 @@ function addElement(parent, tag, attributes) {
 export function addFoamFlex(root, body, collider, modulus = 42000) {
   const [radius, half] = collider.getAttribute("size").trim().split(/\s+/).map(Number);
   const mass = Number(collider.getAttribute("mass")) || .22;
-  const mesh = cylinderMesh(radius, half, 16, 7, .20);
+  const mesh = cylinderMesh(radius, half, 12, 4, .20);
   const flex = addElement(body, "flexcomp", {
     name:"frc_foam_" + body.getAttribute("name") + "_" + body.querySelectorAll("flexcomp").length, type:"direct", dim:3, radius:".0004",
     mass:mass*.8, rgba:".95 .45 .07 1", pos:collider.getAttribute("pos") || "0 0 0",
@@ -73,7 +73,7 @@ export function addFoamFlex(root, body, collider, modulus = 42000) {
   if (collider.hasAttribute("mass")) collider.setAttribute("mass", mass*.2);
   for (const [key,value] of Object.entries({contype:"1", conaffinity:"15", group:"4", rgba:"0 0 0 0",
     priority:"3", solref:".004 1", solimp:".99 .999 .001 .5 2"})) collider.setAttribute(key,value);
-  configureFlexModel(root, .00025);
+  configureFlexModel(root, .001);
 }
 
 function configureFlexModel(root, maxStep) {
@@ -160,7 +160,7 @@ export function makeDeformable(engine, model, files, entry, body, foam, modulus)
     geom.setAttribute("rgba", "0 0 0 0");
     geom.removeAttribute("material");
   }
-  configureFlexModel(docs.get(entry).documentElement, foam ? .00025 : .0005);
+  if (!foam) configureFlexModel(docs.get(entry).documentElement, .0005);
   const next = {...files};
   const serializer = new XMLSerializer();
   for (const path of changed) next[path] = strToU8(serializer.serializeToString(docs.get(path)));
