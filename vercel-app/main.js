@@ -707,19 +707,22 @@ mountImportPage({
       const filesWithContacts = needsContacts ? contactModel.files : imported.files;
       const fixtures = savedMjcf ? {files:filesWithContacts, count:0}
         : stabilizeIntakeFixtures(filesWithContacts, imported.entry);
-      const hardware = prepareShaftHardware(fixtures.files, imported.entry, candidate);
+      const shaftHardware = prepareShaftHardware(fixtures.files, imported.entry, candidate);
+      const mountedPlates = joinIntakePivotPlates(shaftHardware.files, imported.entry, candidate);
+      const hardware = {...shaftHardware, files:mountedPlates};
+      const platesJoined = mountedPlates !== shaftHardware.files;
       const drives = autoMotors
         ? prepareImportedDrives(hardware.files, imported.entry, candidate) : {files:hardware.files, notice:""};
       const drivesChanged = drives.files !== hardware.files;
       if (!drivesChanged) imported.notice += drives.notice;
-      if (hardware.count || fixtures.count || needsContacts || drivesChanged) {
+      if (platesJoined || hardware.count || fixtures.count || needsContacts || drivesChanged) {
         progress("Applying contacts, shaft attachments, and detected motors…");
         try {
           let rebuilt, motorNotice = drivesChanged ? drives.notice : "";
           try {
             rebuilt = await compileInBackground(drives.files, imported.entry, units, progress, signal);
           } catch (error) {
-            if (!drivesChanged || signal.aborted || !(hardware.count || fixtures.count || needsContacts)) throw error;
+            if (!drivesChanged || signal.aborted || !(platesJoined || hardware.count || fixtures.count || needsContacts)) throw error;
             rebuilt = await compileInBackground(hardware.files, imported.entry, units, progress, signal);
             motorNotice = " Automatic motor setup did not compile. The mounting repairs were applied.";
           }
@@ -729,11 +732,12 @@ mountImportPage({
           imported.files = rebuilt.imported.files;
           if (needsContacts) imported.notice += contactNotice;
           imported.notice += motorNotice;
+          if (platesJoined) imported.notice += " Joined both intake plates to the deployment hinge.";
           if (hardware.count) imported.notice += " Attached " + hardware.count + " parts to matching shafts.";
           if (fixtures.count) imported.notice += " Fixed " + fixtures.count + " parts with fixture, chain, or sprocket mounting repairs.";
         } catch (error) {
           if (signal.aborted) throw error;
-          if (needsContacts && (hardware.count || fixtures.count || drives.notice)) {
+          if (needsContacts && (platesJoined || hardware.count || fixtures.count || drives.notice)) {
             const fallback = await compileInBackground(contactModel.files, imported.entry, units, progress, signal);
             const replacement = fallback.model || loadCompiled(physics, fallback.binary);
             candidate.delete();
@@ -1047,6 +1051,40 @@ function shaftBounds(model, body) {
     bounds.union(new THREE.Box3(center.clone().sub(half), center.add(half)).applyMatrix4(transform));
   }
   return bounds;
+}
+
+function joinIntakePivotPlates(files, entry, candidate) {
+  const parts = jointEditParts(files, entry);
+  const primary = parts.get("intake_plate"), follower = parts.get("intake_plate_1");
+  if (primary?.joints.length !== 1 || primary.joints[0].getAttribute("name") !== "pivot" ||
+      follower?.joints.length !== 1 || !/^revolute_\d+$/.test(follower.joints[0].getAttribute("name"))) return files;
+  const plateMesh = ':scope > geom[mesh="Intake_Plate"]';
+  if (!primary.body.querySelector(plateMesh) || !follower.body.querySelector(plateMesh)) return files;
+
+  const bodyId = name => physics.mj_name2id(candidate, physics.mjtObj.mjOBJ_BODY.value, name);
+  const driver = bodyId("intake_plate"), driven = bodyId("intake_plate_1");
+  if (driver < 0 || driven < 0) return files;
+  const pivot = candidate.body_jntadr[driver], passive = candidate.body_jntadr[driven];
+  if (!isDriveHinge(pivot, candidate) || !isDriveHinge(passive, candidate)) return files;
+  const carrier = candidate.body_weldid[candidate.body_parentid[driver]];
+  if (carrier !== candidate.body_weldid[candidate.body_parentid[driven]]) return files;
+  const pose = new physics.MjData(candidate);
+  try {
+    physics.mj_kinematics(candidate, pose);
+    const axis = new THREE.Vector3().fromArray(pose.xaxis, pivot * 3);
+    const passiveAxis = new THREE.Vector3().fromArray(pose.xaxis, passive * 3);
+    const separation = new THREE.Vector3().fromArray(pose.xanchor, passive * 3)
+      .sub(new THREE.Vector3().fromArray(pose.xanchor, pivot * 3));
+    if (Math.abs(axis.dot(passiveAxis)) < .999 || separation.cross(axis).length() > .002) return files;
+    const {position, orientation:q} = relativeBodyPose(pose, driven, driver);
+    try {
+      return attachHardware(files, entry, "intake_plate_1", "intake_plate",
+        position.toArray(), [q.w, q.x, q.y, q.z], {lockHinge:true});
+    } catch (error) {
+      if (error.message.includes("joint is used")) return files;
+      throw error;
+    }
+  } finally { pose.delete(); }
 }
 
 function prepareImportedDrives(files, entry, candidate) {
