@@ -689,8 +689,10 @@ mountImportPage({
   pause,
   async open(files, entry, units, label, progress, signal) {
     const autoMotors = byId("auto-intake-motors").checked;
+    const ratioInput = byId("import-pivot-ratio");
+    const pivotRatio = autoMotors && ratioInput.value !== "" ? ratioInput.valueAsNumber : null;
     progress("Checking for a previous import…");
-    const cacheKey = await importCacheKey(files, [import.meta.url, entry, units, autoMotors]);
+    const cacheKey = await importCacheKey(files, [import.meta.url, entry, units, autoMotors, pivotRatio]);
     const cached = await readImportCache(cacheKey);
     signal.throwIfAborted();
     if (cached) {
@@ -755,7 +757,7 @@ mountImportPage({
       const hardware = {...shaftHardware, files:mountedPlates};
       const platesJoined = mountedPlates !== shaftHardware.files;
       const drives = autoMotors
-        ? prepareImportedDrives(hardware.files, imported.entry, candidate) : {files:hardware.files, notice:""};
+        ? prepareImportedDrives(hardware.files, imported.entry, candidate, pivotRatio) : {files:hardware.files, notice:""};
       const drivesChanged = drives.files !== hardware.files;
       if (!drivesChanged) imported.notice += drives.notice;
       if (platesJoined || hardware.count || fixtures.count || needsContacts || drivesChanged) {
@@ -1189,8 +1191,8 @@ function tuneImportedIntakeDrivetrain(result, entry) {
     notice:result.notice + " Reduced default roller shaft drag. Bearing losses are estimated."};
 }
 
-function prepareImportedDrives(files, entry, candidate) {
-  const staged = prepareIntakeDrives(files, entry, candidate);
+function prepareImportedDrives(files, entry, candidate, pivotRatio) {
+  const staged = prepareIntakeDrives(files, entry, candidate, pivotRatio);
   const intake = tuneImportedIntakeDrivetrain(connectIntakePinion(staged, entry, candidate), entry);
   const docs = modelDocuments(intake.files, entry);
   const disabled = disabledAutoMotors(docs.get(entry));
@@ -1241,16 +1243,18 @@ function prepareImportedDrives(files, entry, candidate) {
       notice += " Review the transmission or torque limit before assigning " + name + " to " + joint + ".";
       continue;
     }
-    next = addKraken(next, entry, joint, motorName, 1, 40);
+    const reduction = pivotRatio ?? 1;
+    next = addKraken(next, entry, joint, motorName, reduction, 40);
     if (candidate.jnt_limited[id] && candidate.jnt_range[2 * id + 1] <= 0) {
-      next = retargetMotor(next, entry, motorName, joint, -1);
+      next = retargetMotor(next, entry, motorName, joint, -reduction);
     }
-    notice += " Connected " + name + " to " + joint + " at provisional 1:1. Set the actual reduction in Edit motor.";
+    notice += " Connected " + name + " to " + joint + " at " +
+      (pivotRatio === null ? "provisional 1:1. Set the actual reduction in Edit motor." : reduction + ":1 total reduction.");
   }
   return {files:next, notice};
 }
 
-function prepareIntakeDrives(files, entry, model) {
+function prepareIntakeDrives(files, entry, model, pivotRatio) {
   const unchanged = {files, notice:""};
   const bodies = new Set(jointEditParts(files, entry).keys());
   const intakeBodies = ["intake_plate", "l_m_mount", "left_pully_shaft", "left_pivot_shaft",
@@ -1273,7 +1277,7 @@ function prepareIntakeDrives(files, entry, model) {
 
   const documents = modelDocuments(files, entry);
   const pivotMotors = ["Pivot_Kraken_1", "Pivot_Kraken_4"];
-  const pivotReduction = 100;
+  const pivotReduction = pivotRatio ?? 100;
   const motorJoints = new Set(), occupied = new Set(), namedMotors = new Set();
   const disabled = disabledAutoMotors(documents.get(entry));
   for (const xml of documents.values()) {
@@ -1328,7 +1332,7 @@ function prepareIntakeDrives(files, entry, model) {
     [...xml.querySelectorAll('actuator > general[joint="pivot"]')].filter(motor =>
       pivotMotors.includes(motor.getAttribute("name"))));
   if (savedPivotMotors.length === pivotMotors.length &&
-      savedPivotMotors.every(motor => Math.abs(Number(motor.getAttribute("gear"))) === 25)) {
+      (pivotRatio !== null || savedPivotMotors.every(motor => Math.abs(Number(motor.getAttribute("gear"))) === 25))) {
     for (const motor of savedPivotMotors) {
       const direction = Math.sign(Number(motor.getAttribute("gear")));
       next = retargetMotor(next, entry, motor.getAttribute("name"), pivot, direction * pivotReduction);

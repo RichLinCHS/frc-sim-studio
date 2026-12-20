@@ -140,6 +140,8 @@ export function mountImportPage({open, pause, ready}) {
   function setBusy(value) {
     busy = value;
     fileInput.disabled = value;
+    get("auto-intake-motors").disabled = value;
+    get("import-pivot-ratio").disabled = value || !get("auto-intake-motors").checked;
     get("back-to-studio").disabled = value;
     get("clear-import").disabled = value || !batches.size;
     get("import-run").disabled = value || entry.disabled || !!inspection?.error || !!inspection?.missing.size;
@@ -280,10 +282,13 @@ export function mountImportPage({open, pause, ready}) {
   get("clear-import").onclick = () => { batches.clear(); announce(""); render(); };
   entry.onchange = displayGuidance;
   get("cancel-import").onclick = () => currentImport?.abort();
+  get("auto-intake-motors").onchange = () => setBusy(busy);
   get("import-run").onclick = async () => {
     if (busy || get("import-run").disabled) return;
     if (!ready()) { announce("The simulator is still loading. Try again in a moment."); return; }
     const chosen = entry.value || null;
+    const ratio = get("import-pivot-ratio");
+    if (!ratio.disabled && !ratio.reportValidity()) return;
     const title = basename(chosen || batches.keys().next().value).replace(/\.[^.]+$/, "");
     setBusy(true);
     currentImport = new AbortController();
