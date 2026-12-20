@@ -121,10 +121,25 @@ function configureFlexModel(root, maxStep) {
   option.setAttribute("timestep", timestep > 0 ? Math.min(timestep, maxStep) : maxStep);
 }
 
+// Gent's estimate for solid elastomer. Wheel geometry affects the assembled stiffness.
+export function shoreAToModulus(shore) {
+  if (!Number.isFinite(shore) || shore < 20 || shore > 80) return NaN;
+  return 1000 * .0981 * (56 + 7.62336 * shore) / (.137505 * (254 - 2.54 * shore));
+}
+
+function wheelElasticities(body) {
+  return body ? [...body.querySelectorAll(':scope > flexcomp[name^="frc_flex_"] > elasticity')] : [];
+}
+
+export function wheelElasticModulus(body) {
+  const [first] = wheelElasticities(body);
+  return first ? Number(first.getAttribute("young")) / 1000 : null;
+}
+
 export function makeDeformable(engine, model, files, entry, body, foam, modulus) {
   if (!Number.isFinite(modulus) || modulus <= 0) throw Error("Enter a positive elastic modulus.");
   const cylinders = deformableCylinders(model, body);
-  if (!cylinders.length) throw Error("Add a cylindrical collision shape before making this part deformable.");
+
   const docs = modelDocuments(files, entry);
   const name = engine.mj_id2name(model, engine.mjtObj.mjOBJ_BODY.value, body);
   let authored, bodyPath;
@@ -133,6 +148,12 @@ export function makeDeformable(engine, model, files, entry, body, foam, modulus)
     if (match) { authored = match; bodyPath = path; break; }
   }
   if (!authored) throw Error("Could not match this part to a body in the model files.");
+  const existing = foam ? [] : wheelElasticities(authored);
+  if (existing.length) {
+    for (const material of existing) material.setAttribute("young", modulus);
+    return {...files, [bodyPath]:strToU8(new XMLSerializer().serializeToString(docs.get(bodyPath)))};
+  }
+  if (!cylinders.length) throw Error("Add a cylindrical collision shape before making this part deformable.");
   const authoredGeoms = [...authored.querySelectorAll("geom")].filter(node => node.closest("body") === authored);
   const all = partContacts(model, body).all;
   const visuals = authoredGeoms.filter(node => foam || node.getAttribute("type") === "mesh" &&

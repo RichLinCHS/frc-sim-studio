@@ -12,7 +12,7 @@ import {mountImportPage} from "./import-page.js";
 import starter from "./starter.xml?raw";
 import {plateEstimate, readPlateSettings, samplePlateContact, savePlateSettings} from "./plate-load.js";
 import {addCollisionShapes, enableFloorContact} from "./collision-setup.js";
-import {addFoamFlex, deformableCylinders, makeDeformable, optimizeSavedFoam} from "./deformable-parts.js";
+import {addFoamFlex, deformableCylinders, makeDeformable, optimizeSavedFoam, shoreAToModulus, wheelElasticModulus} from "./deformable-parts.js";
 import {attachHardware, fastenImportedMate, stabilizeIntakeFixtures} from "./attach-hardware.js";
 import {insertImportedSolids, missingSolidShapes} from "./solid-shapes.js";
 import {designateGamePiece, importedPieceName, saveGamePieceSpawn} from "./game-piece.js";
@@ -1658,7 +1658,10 @@ function selectPart(name, shape = null, joint = null) {
       physics.mj_id2name(model, physics.mjtObj.mjOBJ_GEOM.value, i)?.startsWith("frc_solid_"));
   const deformable = selectedDeformableParts();
   byId("deformation-form").hidden = !deformable.length;
-  byId("deformation-modulus").value = pendingDeformations.get(name) ?? (id === foamBody ? 42 : 160);
+  byId("wheel-durometer").hidden = deformable.some(part => partId(part) === foamBody);
+  byId("wheel-shore-a").value = "";
+  byId("deformation-modulus").value = pendingDeformations.get(name) ??
+    wheelElasticModulus(editableParts.get(name)?.body) ?? (id === foamBody ? 42 : 160);
   const queueDeformation = byId("make-deformable");
   queueDeformation.disabled = deformable.every(part => pendingDeformations.has(part));
   queueDeformation.textContent = deformable.length > 1 ? "Queue " + deformable.length + " selected bodies" : "Queue deformation";
@@ -1897,10 +1900,17 @@ async function rebuildProject(next, heading, record = true) {
 }
 
 function selectedDeformableParts() {
-  return selectedBodyNames().filter(name => deformableCylinders(model, partId(name)).length > 0);
+  return selectedBodyNames().filter(name => wheelElasticModulus(editableParts.get(name)?.body) !== null ||
+    deformableCylinders(model, partId(name)).length > 0);
 }
 
 byId("build-selected-deformation").onclick = () => byId("apply-collisions").click();
+
+byId("wheel-shore-a").oninput = event => {
+  const modulus = shoreAToModulus(event.target.valueAsNumber);
+  if (Number.isFinite(modulus)) byId("deformation-modulus").value = modulus.toFixed(2);
+};
+byId("deformation-modulus").oninput = () => { byId("wheel-shore-a").value = ""; };
 
 byId("deformation-form").onsubmit = event => {
   event.preventDefault();
@@ -2072,13 +2082,29 @@ byId("plate-load").onclick = () => {
   byId("plate-part").textContent = byId("part-name").textContent;
   for (const key of plateInputs) plateForm.elements[key].value = saved?.[key] ?? "";
   plateForm.elements.axis.value = saved?.axis ?? "2";
+  plateForm.elements.material.value = saved?.material ?? "custom";
   plateResult.textContent = "";
   byId("plate-dialog").showModal();
 };
 byId("plate-close").onclick = () => byId("plate-dialog").close();
-byId("plate-aluminum").onclick = () => {
-  plateForm.elements.modulus.value = "68.9";
-  plateForm.elements.yieldStrength.value = "276";
+const plateMaterials = {"6061-T6":[68.9, 276], "7075-T6":[71.7, 503]};
+plateForm.elements.material.onchange = () => {
+  const preset = plateMaterials[plateForm.elements.material.value];
+  if (!preset) return;
+  [plateForm.elements.modulus.value, plateForm.elements.yieldStrength.value] = preset;
+};
+for (const field of [plateForm.elements.modulus, plateForm.elements.yieldStrength]) {
+  field.oninput = () => { plateForm.elements.material.value = "custom"; };
+}
+byId("plate-assign").onclick = () => {
+  if (!plateForm.elements.modulus.reportValidity() || !plateForm.elements.yieldStrength.reportValidity()) return;
+  const settings = readPlateSettings(files, entry, selectedPart) || {};
+  const before = files;
+  files = savePlateSettings(files, entry, selectedPart, {...settings,
+    material:plateForm.elements.material.value, modulus:plateForm.elements.modulus.valueAsNumber,
+    yieldStrength:plateForm.elements.yieldStrength.valueAsNumber});
+  recordEdit(before, "Plate material");
+  plateResult.textContent = "Material assigned. Enter dimensions and a load to estimate bending.";
 };
 byId("plate-sample").onclick = () => {
   try {
@@ -2093,6 +2119,7 @@ plateForm.onsubmit = event => {
   event.preventDefault();
   const settings = Object.fromEntries(plateInputs.map(key => [key, plateForm.elements[key].valueAsNumber]));
   settings.axis = Number(plateForm.elements.axis.value);
+  settings.material = plateForm.elements.material.value;
   const {stress, deflection, yieldLoad} = plateEstimate(settings);
   if (![stress, deflection, yieldLoad].every(Number.isFinite)) {
     plateResult.textContent = "Enter finite material properties, dimensions, and load.";

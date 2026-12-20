@@ -31,7 +31,7 @@
 <button id="add-joint-transmission" type="button">Add power transmission</button>
 <button id="selected-driver" type="button">Set as driver</button>
 <button id="selected-driven" type="button">Set as driven</button>
-</div><button id="detach-shape" type="button" hidden>Detach clicked shape</button> <button id="delete-shape" type="button" hidden>Delete clicked shape</button> <button id="delete-selected-parts" type="button" hidden>Delete selected parts</button> <button id="delete-part" type="button" hidden>Delete whole body</button> <button id="use-as-piece" type="button">Use as game piece</button> <small id="use-as-piece-hint" role="status" hidden></small> <button id="mark-solid" type="button" hidden>Mark solid</button> <button id="collision-add" type="button">Add collision shape</button><form id="deformation-form" hidden><label>Elastic modulus (kPa)<input id="deformation-modulus" type="number" min="1" max="5000" step="any" required></label><button id="make-deformable" type="submit">Queue deformation</button>
+</div><button id="detach-shape" type="button" hidden>Detach clicked shape</button> <button id="delete-shape" type="button" hidden>Delete clicked shape</button> <button id="delete-selected-parts" type="button" hidden>Delete selected parts</button> <button id="delete-part" type="button" hidden>Delete whole body</button> <button id="use-as-piece" type="button">Use as game piece</button> <small id="use-as-piece-hint" role="status" hidden></small> <button id="mark-solid" type="button" hidden>Mark solid</button> <button id="collision-add" type="button">Add collision shape</button><form id="deformation-form" hidden><div id="wheel-durometer"><label>Wheel durometer (Shore A)<input id="wheel-shore-a" type="number" min="20" max="80" step="any" placeholder="50"></label><small>Optional. Estimates the elastic modulus for solid elastomer. Enter a measured modulus below if available.</small></div><label>Elastic modulus (kPa)<input id="deformation-modulus" type="number" min="1" max="10000" step="any" required></label><button id="make-deformable" type="submit">Queue deformation</button>
 <button id="build-selected-deformation" type="button" hidden>Build deformation</button></form> <button id="power-selected-belt" type="button" hidden>Power belt</button> <button id="attach-together" type="button" hidden>Attach together</button> <button id="attach-hardware" type="button">Attach to shaft or parent</button> <button id="plate-load" type="button">Plate material &amp; load</button></section><div class="section-head"><h2>Motor controls</h2><button id="add-motor">Add Kraken</button></div><div id="controls"></div><h2>Transmission</h2><p>Link two rotating joints. Use Add Kraken to power a joint, or Edit motor to change which joint a motor powers.</p><label for="transmission-part">Choose a part for transmission setup</label><select id="transmission-part" aria-label="Drivetrain part"></select><div id="stages"></div>
 <button id="setup-powered-belt" type="button">Set up powered belt</button> <button id="pick-belt" type="button">Pick belt pulleys</button><form id="ratio-form"><div class="pair"><label>Driver<select name="driver"></select></label><span>:</span><label>Driven<select name="driven" required></select></label></div>
 <label>Driver : driven ratio<input name="ratio" placeholder="16:32" value="1:1" required></label>
@@ -139,7 +139,7 @@
 <dialog id="plate-dialog"><form id="plate-form">
 <h2>Plate material &amp; load</h2><p id="plate-part"></p>
 <p>Estimate out-of-plane bending for a rectangular plate strip clamped at one end, with a point load at the other.</p>
-<button id="plate-aluminum" type="button">Use typical 6061-T6 aluminum values</button>
+<label>Material<select name="material"><option value="custom">Custom</option><option value="6061-T6">6061-T6 aluminum</option><option value="7075-T6">7075-T6 aluminum</option></select></label>
 <div class="plate-fields">
 <label>Elastic modulus (GPa)<input name="modulus" type="number" required min="0.001" step="any"></label>
 <label>Yield strength (MPa)<input name="yieldStrength" type="number" required min="0.001" step="any"></label>
@@ -152,7 +152,7 @@
 <button id="plate-sample" type="button">Use current contact force</button>
 <small>Samples net contact on this body along the selected axis. Bearing and joint reactions require a force you enter.</small>
 <p id="plate-result" role="status"></p>
-<div><button id="plate-close" type="button">Close</button> <button class="primary">Calculate &amp; keep settings</button></div>
+<div><button id="plate-close" type="button">Close</button> <button id="plate-assign" type="button">Assign material</button> <button class="primary">Calculate &amp; keep settings</button></div>
 </form></dialog>
 <script>
 window.addEventListener("error", event => {
