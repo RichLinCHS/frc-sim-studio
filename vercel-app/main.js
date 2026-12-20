@@ -1,3 +1,4 @@
+import {smoothFlexSurface, updateFlexSurface} from "./flex-surface.js";
 import {importCacheKey, readImportCache, writeImportCache} from "./import-cache.js";
 import {buildBeltSurfaces, existingBeltSetup, saveBeltMotion, stepWithBeltTraction, updateBeltSurfaces} from "./belt-motion.js";
 import {compileImport} from "./import-pipeline.js";
@@ -174,12 +175,13 @@ function makeObjects() {
     const rgba = model.flex_rgba.slice(i * 4, i * 4 + 4);
     if (rgba[3] <= .03 && !solidView) continue;
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(count * 3), 3));
-    geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(model.flex_shell.slice(indices, end)), 1));
+    const surface = smoothFlexSurface(model.flex_shell.slice(indices, end), count);
+    geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(surface.weights.length * 3), 3));
+    geometry.setIndex(new THREE.BufferAttribute(surface.indices, 1));
     const material = new THREE.MeshStandardMaterial({color: new THREE.Color(rgba[0], rgba[1], rgba[2]), side: THREE.DoubleSide});
     const object = new THREE.Mesh(geometry, material);
     drawGroup.add(object);
-    flexDrawn.push({object, start, count, body: model.flex_vertbodyid[start]});
+    flexDrawn.push({object, start, count, surface, body: model.flex_vertbodyid[start]});
   }
 }
 
@@ -250,10 +252,10 @@ function syncPose() {
   const vertices = data.flexvert_xpos;
   showFlexDeformation(vertices);
   if (flexDrawn.length) {
-    for (const {object, start, count} of flexDrawn) {
+    for (const {object, start, surface} of flexDrawn) {
       const geometry = object.geometry;
       const position = geometry.getAttribute("position");
-      position.array.set(vertices.subarray(start * 3, (start + count) * 3));
+      updateFlexSurface(position.array, vertices, start, surface.weights);
       position.needsUpdate = true;
       geometry.computeVertexNormals();
       geometry.computeBoundingBox();
