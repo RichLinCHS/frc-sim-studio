@@ -6,7 +6,7 @@ import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {strFromU8, strToU8} from "fflate";
 import {loadEngine, compile, loadCompiled, saveZip, changeRatio, addKraken, deleteMotor, disabledAutoMotors, renameMotor, retargetMotor, modelDocuments, motorRenames} from "./model.js";
-import {changeCompliance, contactProfiles, partContacts} from "./compliance.js";
+import {appliedContactProfile, changeCompliance, contactProfiles, partContacts} from "./compliance.js";
 import {prepareUrdf, jointEditParts, setJoint} from "./cad.js";
 import {mountImportPage} from "./import-page.js";
 import starter from "./starter.xml?raw";
@@ -590,6 +590,7 @@ byId("reset").onclick = () => {
   pause();
   releasePartDrag();
   physics.mj_resetData(model, data);
+  if (selectedPart) showAppliedSoftness(partId(selectedPart));
   physics.mj_forward(model, data);
   for (const item of motors) item.slider.value = 0;
   byId("piece-force").value = 0;
@@ -1680,9 +1681,18 @@ function selectPart(name, shape = null, joint = null) {
   byId("part-drive-joint").textContent = hinge ? "Drive joint · " + hinge : "Choose an output hinge when adding a motor.";
   byId("selected-driver").disabled = byId("selected-driven").disabled = !hinge || byId("apply").disabled;
   if (!editable) byId("part-motion").textContent += " · Joint editing unavailable for this body";
-  byId("compliance-form").hidden = !partContacts(model, id).colliders.length;
-  byId("compliance-status").textContent = "";
-  byId("contact-profile").value = "";
+  showAppliedSoftness(id);
+}
+
+function showAppliedSoftness(id) {
+  const contacts = partContacts(model, id);
+  const panel = byId("compliance-form");
+  const field = byId("contact-profile");
+  panel.hidden = !contacts.colliders.length;
+  field.value = appliedContactProfile(model, contacts);
+  byId("compliance-status").textContent = field.value
+    ? field.selectedOptions[0].textContent + " applied. Reset keeps this setting."
+    : "";
 }
 
 byId("compliance-form").onsubmit = event => {
@@ -1695,7 +1705,7 @@ byId("compliance-form").onsubmit = event => {
     recordEdit(before, "Contact softness");
     physics.mj_forward(model, data);
     needsRender = true;
-    byId("compliance-status").textContent = "Applied. Use Save ZIP to keep this setting.";
+    showAppliedSoftness(partId(selectedPart));
   } catch (error) {
     byId("compliance-status").textContent = error.message;
   }

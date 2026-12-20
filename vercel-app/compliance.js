@@ -26,6 +26,19 @@ export function partContacts(model, body) {
   return {all, colliders, pairs};
 }
 
+export function appliedContactProfile(model, contacts) {
+  const {colliders, pairs} = contacts;
+  if (!colliders.length) return "";
+  const matches = (ref, imp, id, profile) =>
+    profile.solref.every((value, index) => Math.abs(ref[id * 2 + index] - value) < 1e-7) &&
+    profile.solimp.every((value, index) => Math.abs(imp[id * 5 + index] - value) < 1e-7);
+  return Object.keys(contactProfiles).find(key => {
+    const profile = contactProfiles[key];
+    return colliders.every(id => matches(model.geom_solref, model.geom_solimp, id, profile)) &&
+      pairs.every(id => matches(model.pair_solref, model.pair_solimp, id, profile));
+  }) || "";
+}
+
 export function changeCompliance(engine, model, files, entry, body, profile) {
   const {all, colliders, pairs} = partContacts(model, body);
   const documents = modelDocuments(files, entry);
