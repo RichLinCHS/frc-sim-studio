@@ -753,7 +753,7 @@ mountImportPage({
       const filesWithContacts = needsContacts ? contactModel.files : imported.files;
       const staticSwerve = [...jointEditParts(filesWithContacts, imported.entry)].filter(([name, part]) =>
         /^sds_mk5n_top_assembly__a_(?:_\d+)?$/i.test(name) && !part.joints.length &&
-        part.body.querySelector(":scope > geom[mesh]") && !part.body.querySelector("body")).length;
+        part.body.querySelector(":scope > geom[mesh]") && !part.body.querySelector("body joint, body freejoint")).length;
       if (staticSwerve) imported.notice += " " + staticSwerve +
         " swerve pods imported as fixed meshes. Export separate steering carriers and wheels with drive and steering mates to add their motors.";
       const fixtures = savedMjcf ? {files:filesWithContacts, count:0}
