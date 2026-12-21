@@ -79,6 +79,9 @@ export function releaseImportedChassis(files, entry) {
     const free = xml.createElement("freejoint");
     free.setAttribute("name", "frc_chassis_free");
     root.prepend(free);
+    const position = (root.getAttribute("pos") || "0 0 0").trim().split(/\s+/).map(Number);
+    position[2] += .04;
+    root.setAttribute("pos", position.join(" "));
     if (!root.querySelector(":scope > inertial, :scope > geom")) {
       // The export uses an empty root. Its chassis and other mass stay on the CAD bodies.
       const inertia = xml.createElement("inertial");

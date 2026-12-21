@@ -1,3 +1,4 @@
+import {addSimplifiedSwerve} from "./swerve-import.js";
 import {releaseImportedChassis} from "./import-floor.js";
 import {smoothFlexSurface, updateFlexSurface} from "./flex-surface.js";
 import {importCacheKey, readImportCache, writeImportCache} from "./import-cache.js";
@@ -700,11 +701,12 @@ mountImportPage({
   async open(files, entry, units, label, progress, signal) {
     const autoMotors = byId("auto-intake-motors").checked;
     const freeChassis = byId("import-free-chassis").checked;
+    const simplifiedSwerve = byId("import-swerve-proxy").checked;
     const lightweight = byId("import-lightweight").checked;
     const ratioInput = byId("import-pivot-ratio");
     const pivotRatio = autoMotors && ratioInput.value !== "" ? ratioInput.valueAsNumber : null;
     progress("Checking for a previous import…");
-    const cacheKey = lightweight ? null : await importCacheKey(files, [import.meta.url, entry, units, autoMotors, pivotRatio, freeChassis]);
+    const cacheKey = lightweight ? null : await importCacheKey(files, [import.meta.url, entry, units, autoMotors, pivotRatio, freeChassis, simplifiedSwerve]);
     const cached = await readImportCache(cacheKey);
     signal.throwIfAborted();
     if (cached) {
@@ -766,8 +768,7 @@ mountImportPage({
       const staticSwerve = [...jointEditParts(filesWithContacts, imported.entry)].filter(([name, part]) =>
         /^sds_mk5n_top_assembly__a_(?:_\d+)?$/i.test(name) && !part.joints.length &&
         part.body.querySelector(":scope > geom[mesh]") && !part.body.querySelector("body joint, body freejoint")).length;
-      if (staticSwerve) imported.notice += " " + staticSwerve +
-        " swerve pods imported as fixed meshes. Export separate steering carriers and wheels with drive and steering mates to add their motors.";
+
       const fixtures = savedMjcf ? {files:filesWithContacts, count:0}
         : stabilizeIntakeFixtures(filesWithContacts, imported.entry);
       const shaftHardware = prepareShaftHardware(fixtures.files, imported.entry, candidate);
@@ -776,8 +777,15 @@ mountImportPage({
       const chassisReleased = chassisFiles !== mountedPlates;
       const hardware = {...shaftHardware, files:chassisFiles};
       const platesJoined = mountedPlates !== shaftHardware.files;
-      const drives = autoMotors
+      const intakeDrives = autoMotors
         ? prepareImportedDrives(hardware.files, imported.entry, candidate, pivotRatio) : {files:hardware.files, notice:""};
+      const swerveFiles = simplifiedSwerve && freeChassis
+        ? addSimplifiedSwerve(physics, candidate, intakeDrives.files, imported.entry) : intakeDrives.files;
+      const swerveAdded = swerveFiles !== intakeDrives.files;
+      const swerveNotice = swerveAdded
+        ? " Added simplified swerve drive and steering controls. Wheel geometry and reductions are estimates."
+        : staticSwerve ? " Fixed swerve meshes have no steering or drive joints." : "";
+      const drives = {files:swerveFiles, notice:intakeDrives.notice + swerveNotice};
       const drivesChanged = drives.files !== hardware.files;
       if (!drivesChanged) imported.notice += drives.notice;
       if (chassisReleased || platesJoined || hardware.count || fixtures.count || needsContacts || drivesChanged) {
@@ -787,9 +795,20 @@ mountImportPage({
           try {
             rebuilt = await compileInBackground(drives.files, imported.entry, units, progress, signal);
           } catch (error) {
-            if (!drivesChanged || signal.aborted || !(chassisReleased || platesJoined || hardware.count || fixtures.count || needsContacts)) throw error;
-            rebuilt = await compileInBackground(hardware.files, imported.entry, units, progress, signal);
-            motorNotice = " Automatic motor setup did not compile. The mounting repairs were applied.";
+            if (!drivesChanged || signal.aborted) throw error;
+            if (swerveAdded) {
+              try {
+                rebuilt = await compileInBackground(intakeDrives.files, imported.entry, units, progress, signal);
+                motorNotice = intakeDrives.notice + " Simplified swerve did not compile. Kept the original pods.";
+              } catch {
+                signal.throwIfAborted();
+              }
+            }
+            if (!rebuilt) {
+              if (!(chassisReleased || platesJoined || hardware.count || fixtures.count || needsContacts)) throw error;
+              rebuilt = await compileInBackground(hardware.files, imported.entry, units, progress, signal);
+              motorNotice = " Automatic motor setup did not compile. The mounting repairs were applied.";
+            }
           }
           const replacement = rebuilt.model || loadCompiled(physics, rebuilt.binary);
           finalBinary = rebuilt.binary;

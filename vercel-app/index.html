@@ -72,6 +72,7 @@
 <ul id="dependency-list" aria-label="Missing files" hidden></ul>
       <label for="import-pivot-ratio">Total ratio for auto-configured pivots</label><input id="import-pivot-ratio" type="number" min=".001" step="any" placeholder="Automatic" aria-describedby="import-pivot-ratio-help"><small id="import-pivot-ratio-help">Optional. Enter 100 for 100 motor turns per pivot turn, including gearbox and other stages.</small>
       <label class="inline"><input type="checkbox" id="import-free-chassis" checked> Let recognized chassis settle on the floor</label>
+      <label class="inline"><input type="checkbox" id="import-swerve-proxy" checked> Add simplified drive and steering to fixed SDS MK5n pods</label>
       <label class="inline"><input type="checkbox" id="import-lightweight"> Lightweight display for large imports</label><small>Shows collision shapes where available. Keeps the same physics and exported model.</small>
       <div class="import-actions"><label class="inline"><input id="auto-intake-motors" type="checkbox" checked> Auto-configure recognized motors</label><button id="import-run" class="primary" type="button" disabled>Open in simulator</button><button id="cancel-import" type="button" hidden>Cancel import</button></div>
       <p id="import-status" role="status" aria-live="polite"></p><p id="import-time" hidden></p>
