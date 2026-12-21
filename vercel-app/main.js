@@ -751,6 +751,11 @@ mountImportPage({
         if (shafts.skipped) imported.notice += " " + shafts.skipped + " shaft bodies need manual joint setup.";
       }
       const filesWithContacts = needsContacts ? contactModel.files : imported.files;
+      const staticSwerve = [...jointEditParts(filesWithContacts, imported.entry)].filter(([name, part]) =>
+        /^sds_mk5n_top_assembly__a_(?:_\d+)?$/i.test(name) && !part.joints.length &&
+        part.body.querySelector(":scope > geom[mesh]") && !part.body.querySelector("body")).length;
+      if (staticSwerve) imported.notice += " " + staticSwerve +
+        " swerve pods imported as fixed meshes. Export separate steering carriers and wheels with drive and steering mates to add their motors.";
       const fixtures = savedMjcf ? {files:filesWithContacts, count:0}
         : stabilizeIntakeFixtures(filesWithContacts, imported.entry);
       const shaftHardware = prepareShaftHardware(fixtures.files, imported.entry, candidate);
@@ -1104,14 +1109,18 @@ function shaftBounds(model, body) {
 
 function joinIntakePivotPlates(files, entry, candidate) {
   const parts = jointEditParts(files, entry);
-  const primary = parts.get("intake_plate"), follower = parts.get("intake_plate_1");
+  const plateNames = ["intake_plate", "intake_plate_1"];
+  const primaryName = plateNames.find(name => parts.get(name)?.joints[0]?.getAttribute("name") === "pivot");
+  if (!primaryName) return files;
+  const followerName = plateNames.find(name => name !== primaryName);
+  const primary = parts.get(primaryName), follower = parts.get(followerName);
   if (primary?.joints.length !== 1 || primary.joints[0].getAttribute("name") !== "pivot" ||
       follower?.joints.length !== 1 || !/^revolute_\d+$/.test(follower.joints[0].getAttribute("name"))) return files;
   const plateMesh = ':scope > geom[mesh="Intake_Plate"]';
   if (!primary.body.querySelector(plateMesh) || !follower.body.querySelector(plateMesh)) return files;
 
   const bodyId = name => physics.mj_name2id(candidate, physics.mjtObj.mjOBJ_BODY.value, name);
-  const driver = bodyId("intake_plate"), driven = bodyId("intake_plate_1");
+  const driver = bodyId(primaryName), driven = bodyId(followerName);
   if (driver < 0 || driven < 0) return files;
   const pivot = candidate.body_jntadr[driver], passive = candidate.body_jntadr[driven];
   if (!isDriveHinge(pivot, candidate) || !isDriveHinge(passive, candidate)) return files;
@@ -1127,7 +1136,7 @@ function joinIntakePivotPlates(files, entry, candidate) {
     if (Math.abs(axis.dot(passiveAxis)) < .999 || separation.cross(axis).length() > .002) return files;
     const {position, orientation:q} = relativeBodyPose(pose, driven, driver);
     try {
-      return attachHardware(files, entry, "intake_plate_1", "intake_plate",
+      return attachHardware(files, entry, followerName, primaryName,
         position.toArray(), [q.w, q.x, q.y, q.z], {lockHinge:true});
     } catch (error) {
       if (error.message.includes("joint is used")) return files;
@@ -1274,7 +1283,7 @@ function prepareIntakeDrives(files, entry, model, pivotRatio) {
     [name, physics.mj_name2id(model, physics.mjtObj.mjOBJ_JOINT.value, name)]));
   if ([...IDs.values()].some(id => !isDriveHinge(id, model))) return unchanged;
   const pivotBody = physics.mj_id2name(model, physics.mjtObj.mjOBJ_BODY.value, model.jnt_bodyid[IDs.get(pivot)]);
-  if (pivotBody !== "intake_plate") return unchanged;
+  if (!["intake_plate", "intake_plate_1"].includes(pivotBody)) return unchanged;
 
   const documents = modelDocuments(files, entry);
   const pivotMotors = ["Pivot_Kraken_1", "Pivot_Kraken_4"];
@@ -1313,7 +1322,7 @@ function prepareIntakeDrives(files, entry, model, pivotRatio) {
     }
     // The CAD placeholder limits the total hinge effort to 1 N·m.
     for (const [path, xml] of modelDocuments(next, entry)) {
-      const hinge = xml.querySelector('body[name="intake_plate"] > joint[name="pivot"]');
+      const hinge = xml.querySelector('body[name="' + pivotBody + '"] > joint[name="pivot"]');
       if (hinge?.getAttribute("actuatorfrcrange")?.trim().split(/\s+/).join(" ") === "-1 1") {
         hinge.removeAttribute("actuatorfrcrange");
         hinge.removeAttribute("actuatorfrclimited");
