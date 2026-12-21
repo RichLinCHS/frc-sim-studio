@@ -163,7 +163,9 @@ export function stabilizeIntakeFixtures(files, entry) {
       const chain = /(?:^|_)\d+_links_+.*_chain(?:_|$)/i.test(name);
       const motorHousing = /^kraken_x60_brushless_motor(?:_\d+)?$/i.test(name) &&
         body.querySelector(':scope > geom[mesh="Kraken_X60_Brushless_Motor"]');
-      const fixture = bearingHat || chain || motorHousing ||
+      const gearboxMount = /^maxplanetary_output_slice(?:_\d+)?$/i.test(name) &&
+        body.querySelector('body[name^="kraken_x60_brushless_motor"] geom[mesh="Kraken_X60_Brushless_Motor"]');
+      const fixture = bearingHat || chain || motorHousing || gearboxMount ||
         /bearing_retention_plate|pivot_belt_guard|time_of_flight_sensor|(?:^|_)\d+t_+.*_wide_belt(?:_|$)/i.test(name);
       const retentionPlate = /bearing_retention_plate/i.test(name);
       if ((!fixture && !sprocket) || (/loop_closure/i.test(name) && !bearingHat && !retentionPlate)) continue;

@@ -1292,6 +1292,10 @@ function prepareIntakeDrives(files, entry, model, pivotRatio) {
 
   const documents = modelDocuments(files, entry);
   const pivotMotors = ["Pivot_Kraken_1", "Pivot_Kraken_4"];
+  const pivotId = IDs.get(pivot);
+  const negativeTravel = model.jnt_limited[pivotId] &&
+    Math.abs(model.jnt_range[2 * pivotId]) > Math.abs(model.jnt_range[2 * pivotId + 1]);
+
   const pivotReduction = pivotRatio ?? 100;
   const motorJoints = new Set(), occupied = new Set(), namedMotors = new Set();
   const disabled = disabledAutoMotors(documents.get(entry));
@@ -1334,9 +1338,7 @@ function prepareIntakeDrives(files, entry, model, pivotRatio) {
         next = {...next, [path]: strToU8(new XMLSerializer().serializeToString(xml))};
       }
     }
-    const pivotId = IDs.get(pivot);
-    const deployGear = model.jnt_limited[pivotId] && model.jnt_range[2 * pivotId + 1] <= 0
-      ? -pivotReduction : pivotReduction;
+    const deployGear = negativeTravel ? -pivotReduction : pivotReduction;
     for (const name of pivotMotors) {
       next = addKraken(next, entry, pivot, name, pivotReduction, 40);
       if (deployGear < 0) next = retargetMotor(next, entry, name, pivot, deployGear);
@@ -1346,10 +1348,12 @@ function prepareIntakeDrives(files, entry, model, pivotRatio) {
   const savedPivotMotors = [...documents.values()].flatMap(xml =>
     [...xml.querySelectorAll('actuator > general[joint="pivot"]')].filter(motor =>
       pivotMotors.includes(motor.getAttribute("name"))));
+  const pointsIntoShortStop = pivotBody === "intake_plate_1" && negativeTravel &&
+    savedPivotMotors.every(motor => [25, 100].includes(Number(motor.getAttribute("gear"))));
   if (savedPivotMotors.length === pivotMotors.length &&
-      (pivotRatio !== null || savedPivotMotors.every(motor => Math.abs(Number(motor.getAttribute("gear"))) === 25))) {
+      (pivotRatio !== null || pointsIntoShortStop || savedPivotMotors.every(motor => Math.abs(Number(motor.getAttribute("gear"))) === 25))) {
     for (const motor of savedPivotMotors) {
-      const direction = Math.sign(Number(motor.getAttribute("gear")));
+      const direction = pointsIntoShortStop ? -1 : Math.sign(Number(motor.getAttribute("gear")));
       next = retargetMotor(next, entry, motor.getAttribute("name"), pivot, direction * pivotReduction);
     }
     notice += " Updated the saved pivot motors to " + pivotReduction + ":1 total reduction.";
