@@ -142,6 +142,7 @@ export function mountImportPage({open, pause, ready}) {
     fileInput.disabled = value;
     get("auto-intake-motors").disabled = value;
     get("import-free-chassis").disabled = value;
+    get("import-lightweight").disabled = value;
     get("import-pivot-ratio").disabled = value || !get("auto-intake-motors").checked;
     get("back-to-studio").disabled = value;
     get("clear-import").disabled = value || !batches.size;
@@ -267,6 +268,20 @@ export function mountImportPage({open, pause, ready}) {
   get("back-to-studio").onclick = () => { location.hash = ""; };
   window.addEventListener("hashchange", showPage);
   showPage();
+  const interruptedKey = "frc-import-in-progress";
+  const rememberImport = active => {
+    try {
+      if (active) sessionStorage.setItem(interruptedKey, "1");
+      else sessionStorage.removeItem(interruptedKey);
+    } catch {}
+  };
+  try {
+    if (sessionStorage.getItem(interruptedKey)) {
+      get("import-lightweight").checked = true;
+      announce("The previous import was interrupted. Lightweight display is enabled for this retry.");
+      rememberImport(false);
+    }
+  } catch {}
   fileInput.onchange = event => {
     const selection = [...event.target.files];
     event.target.value = "";
@@ -292,6 +307,7 @@ export function mountImportPage({open, pause, ready}) {
     if (!ratio.disabled && !ratio.reportValidity()) return;
     const title = basename(chosen || batches.keys().next().value).replace(/\.[^.]+$/, "");
     setBusy(true);
+    rememberImport(true);
     currentImport = new AbortController();
     get("cancel-import").hidden = false;
     announce("Opening model… Large assemblies may take a while.");
@@ -327,6 +343,7 @@ export function mountImportPage({open, pause, ready}) {
       else announce(error.message || String(error), true);
     } finally {
       clearInterval(timer);
+      rememberImport(false);
       timerDisplay.hidden = true;
       currentImport = null;
       get("cancel-import").hidden = true;

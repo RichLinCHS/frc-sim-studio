@@ -96,7 +96,7 @@ byId("redo-edit").onclick = () => stepEditHistory(redoEdits, undoEdits, "Redo");
 
 const selectedParts = new Map();
 let selectedPart = null, selectMode = false, pointerStart = null;
-let needsRender = true;
+let needsRender = true, lightweightView = false;
 let foamMode = false, foamDrag = null, foamBody = -1;
 let partDragMode = false, partDrag = null;
 const partDragPlane = new THREE.Plane();
@@ -144,6 +144,10 @@ function clearObjects() {
 function makeObjects() {
   const solidView = byId("solid-view").checked;
   const geometries = new Map();
+  const proxyBodies = new Set();
+  if (lightweightView) for (let i = 0; i < model.ngeom; i++) {
+    if (model.geom_group[i] === 3 && model.geom_type[i] !== 7) proxyBodies.add(model.geom_bodyid[i]);
+  }
   drawn = [];
   for (let i = 0; i < model.ngeom; i++) {
     const type = model.geom_type[i];
@@ -152,7 +156,10 @@ function makeObjects() {
     const rgba = materialIndex < 0 ? model.geom_rgba.slice(i * 4, i * 4 + 4)
       : model.mat_rgba.slice(materialIndex * 4, materialIndex * 4 + 4);
     const hidden = rgba[3] <= .03 || model.geom_group[i] === 3;
-    if ((rgba[3] <= .03 && model.geom_group[i] === 4) || (hidden && !solidView)) continue;
+    const proxy = lightweightView && proxyBodies.has(model.geom_bodyid[i]);
+    const preview = proxy && model.geom_group[i] === 3 && type !== 7;
+    if (proxy && type === 7) continue;
+    if ((rgba[3] <= .03 && model.geom_group[i] === 4) || (hidden && !solidView && !preview)) continue;
     let geometry = null;
     if (type === 7) {
       if (!geometries.has(index)) geometries.set(index, meshGeometry(model, index));
@@ -162,7 +169,7 @@ function makeObjects() {
     }
     if (!geometry) continue;
     const color = hidden ? new THREE.Color(0x96a8bd) : new THREE.Color(rgba[0], rgba[1], rgba[2]);
-    const opacity = solidView ? 1 : rgba[3];
+    const opacity = solidView || preview ? 1 : rgba[3];
     const material = new THREE.MeshStandardMaterial({color, roughness: .72,
       transparent: opacity < .99, opacity, side: THREE.DoubleSide});
     const object = new THREE.Mesh(geometry, material);
@@ -570,6 +577,7 @@ function animate(now) {
 }
 
 function starterModel() {
+  lightweightView = false;
   openProject({"starter.xml": strToU8(starter)}, "starter.xml", "Single roller");
   message("Set the roller voltage, then press Run.");
 }
@@ -692,10 +700,11 @@ mountImportPage({
   async open(files, entry, units, label, progress, signal) {
     const autoMotors = byId("auto-intake-motors").checked;
     const freeChassis = byId("import-free-chassis").checked;
+    const lightweight = byId("import-lightweight").checked;
     const ratioInput = byId("import-pivot-ratio");
     const pivotRatio = autoMotors && ratioInput.value !== "" ? ratioInput.valueAsNumber : null;
     progress("Checking for a previous import…");
-    const cacheKey = await importCacheKey(files, [import.meta.url, entry, units, autoMotors, pivotRatio, freeChassis]);
+    const cacheKey = lightweight ? null : await importCacheKey(files, [import.meta.url, entry, units, autoMotors, pivotRatio, freeChassis]);
     const cached = await readImportCache(cacheKey);
     signal.throwIfAborted();
     if (cached) {
@@ -704,6 +713,7 @@ mountImportPage({
       catch { /* Recompile when the saved binary cannot be opened. */ }
       if (compiled) {
         progress("Drawing the cached model…");
+        lightweightView = lightweight;
         openProject(cached.imported.files, cached.imported.entry, label, false, compiled);
         message(cached.imported.notice + " Reused the previous import.");
         return;
@@ -813,8 +823,9 @@ mountImportPage({
       signal.throwIfAborted();
       const opening = candidate;
       candidate = null;
+      lightweightView = lightweight;
       openProject(imported.files, imported.entry, label, false, opening);
-      message(imported.notice);
+      message(imported.notice + (lightweight ? " Lightweight display is on." : ""));
       writeImportCache(cacheKey, imported, finalBinary);
     } finally {
       candidate?.delete();
