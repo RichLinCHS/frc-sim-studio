@@ -1,5 +1,5 @@
 import {strFromU8, strToU8} from "fflate";
-import {compile} from "./model.js";
+import {compile, modelDocuments} from "./model.js";
 
 const floorName = "frc_import_floor";
 const floorTag = '<geom name="frc_import_floor" type="plane" size="0 0 .05" pos="0 0 0" rgba=".22 .28 .35 1" contype="1" conaffinity="7" priority="3" solref=".004 1"/>';
@@ -68,4 +68,26 @@ export function compileFloorModel(engine, imported) {
     model.delete();
     throw error;
   }
+}
+
+export function releaseImportedChassis(files, entry) {
+  for (const [path, xml] of modelDocuments(files, entry)) {
+    const root = xml.querySelector('worldbody > body[name="root"]');
+    if (!root || root.querySelector(":scope > joint, :scope > freejoint") ||
+        !root.querySelector('body[name^="chassis_assembly"]') ||
+        root.querySelectorAll('body[name^="sds_mk5n_top_assembly"]').length !== 4) continue;
+    const free = xml.createElement("freejoint");
+    free.setAttribute("name", "frc_chassis_free");
+    root.prepend(free);
+    if (!root.querySelector(":scope > inertial, :scope > geom")) {
+      // The export uses an empty root. Its chassis and other mass stay on the CAD bodies.
+      const inertia = xml.createElement("inertial");
+      inertia.setAttribute("pos", "0 0 0");
+      inertia.setAttribute("mass", ".001");
+      inertia.setAttribute("diaginertia", ".000001 .000001 .000001");
+      root.prepend(inertia);
+    }
+    return {...files, [path]:strToU8(new XMLSerializer().serializeToString(xml))};
+  }
+  return files;
 }

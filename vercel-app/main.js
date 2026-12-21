@@ -1,3 +1,4 @@
+import {releaseImportedChassis} from "./import-floor.js";
 import {smoothFlexSurface, updateFlexSurface} from "./flex-surface.js";
 import {importCacheKey, readImportCache, writeImportCache} from "./import-cache.js";
 import {buildBeltSurfaces, existingBeltSetup, saveBeltMotion, stepWithBeltTraction, updateBeltSurfaces} from "./belt-motion.js";
@@ -690,10 +691,11 @@ mountImportPage({
   pause,
   async open(files, entry, units, label, progress, signal) {
     const autoMotors = byId("auto-intake-motors").checked;
+    const freeChassis = byId("import-free-chassis").checked;
     const ratioInput = byId("import-pivot-ratio");
     const pivotRatio = autoMotors && ratioInput.value !== "" ? ratioInput.valueAsNumber : null;
     progress("Checking for a previous import…");
-    const cacheKey = await importCacheKey(files, [import.meta.url, entry, units, autoMotors, pivotRatio]);
+    const cacheKey = await importCacheKey(files, [import.meta.url, entry, units, autoMotors, pivotRatio, freeChassis]);
     const cached = await readImportCache(cacheKey);
     signal.throwIfAborted();
     if (cached) {
@@ -760,20 +762,22 @@ mountImportPage({
         : stabilizeIntakeFixtures(filesWithContacts, imported.entry);
       const shaftHardware = prepareShaftHardware(fixtures.files, imported.entry, candidate);
       const mountedPlates = joinIntakePivotPlates(shaftHardware.files, imported.entry, candidate);
-      const hardware = {...shaftHardware, files:mountedPlates};
+      const chassisFiles = freeChassis ? releaseImportedChassis(mountedPlates, imported.entry) : mountedPlates;
+      const chassisReleased = chassisFiles !== mountedPlates;
+      const hardware = {...shaftHardware, files:chassisFiles};
       const platesJoined = mountedPlates !== shaftHardware.files;
       const drives = autoMotors
         ? prepareImportedDrives(hardware.files, imported.entry, candidate, pivotRatio) : {files:hardware.files, notice:""};
       const drivesChanged = drives.files !== hardware.files;
       if (!drivesChanged) imported.notice += drives.notice;
-      if (platesJoined || hardware.count || fixtures.count || needsContacts || drivesChanged) {
+      if (chassisReleased || platesJoined || hardware.count || fixtures.count || needsContacts || drivesChanged) {
         progress("Applying contacts, shaft attachments, and detected motors…");
         try {
           let rebuilt, motorNotice = drivesChanged ? drives.notice : "";
           try {
             rebuilt = await compileInBackground(drives.files, imported.entry, units, progress, signal);
           } catch (error) {
-            if (!drivesChanged || signal.aborted || !(platesJoined || hardware.count || fixtures.count || needsContacts)) throw error;
+            if (!drivesChanged || signal.aborted || !(chassisReleased || platesJoined || hardware.count || fixtures.count || needsContacts)) throw error;
             rebuilt = await compileInBackground(hardware.files, imported.entry, units, progress, signal);
             motorNotice = " Automatic motor setup did not compile. The mounting repairs were applied.";
           }
@@ -784,12 +788,13 @@ mountImportPage({
           imported.files = rebuilt.imported.files;
           if (needsContacts) imported.notice += contactNotice;
           imported.notice += motorNotice;
+          if (chassisReleased) imported.notice += " Chassis is free to settle under gravity.";
           if (platesJoined) imported.notice += " Joined both intake plates to the deployment hinge.";
           if (hardware.count) imported.notice += " Attached " + hardware.count + " parts to matching shafts.";
           if (fixtures.count) imported.notice += " Fixed " + fixtures.count + " parts with fixture, chain, or sprocket mounting repairs.";
         } catch (error) {
           if (signal.aborted) throw error;
-          if (needsContacts && (platesJoined || hardware.count || fixtures.count || drives.notice)) {
+          if (needsContacts && (chassisReleased || platesJoined || hardware.count || fixtures.count || drives.notice)) {
             const fallback = await compileInBackground(contactModel.files, imported.entry, units, progress, signal);
             const replacement = fallback.model || loadCompiled(physics, fallback.binary);
             finalBinary = fallback.binary;

@@ -141,6 +141,7 @@ export function mountImportPage({open, pause, ready}) {
     busy = value;
     fileInput.disabled = value;
     get("auto-intake-motors").disabled = value;
+    get("import-free-chassis").disabled = value;
     get("import-pivot-ratio").disabled = value || !get("auto-intake-motors").checked;
     get("back-to-studio").disabled = value;
     get("clear-import").disabled = value || !batches.size;
