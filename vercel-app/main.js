@@ -659,7 +659,12 @@ byId("reset").onclick = () => {
     if (item.driveTarget !== undefined) item.driveTarget = 0;
   }
   byId("piece-force").value = 0;
-  byId("deform-game-piece").onclick = async () => {
+  byId("piece-force").oninput({target:byId("piece-force")});
+  carry = 0;
+  syncPose();
+  readings();
+};
+byId("deform-game-piece").onclick = async () => {
   if (foamBody < 0) return;
   try {
     const next = makeDeformable(physics, model, files, entry, foamBody, true, 42000);
@@ -671,11 +676,6 @@ byId("reset").onclick = () => {
   }
 };
 
-byId("piece-force").oninput({target:byId("piece-force")});
-  carry = 0;
-  syncPose();
-  readings();
-};
 function importInWorker(payload, progress, signal) {
   return new Promise((resolve, reject) => {
     let worker;
@@ -2276,7 +2276,7 @@ function setupFoamDrag() {
   byId("drag-foam").hidden = byId("piece-force-controls").hidden = foamBody < 0;
   byId("piece-force").value = 0;
   byId("piece-force-value").value = "0 N";
-  byId("add-foam").hidden = foamBody >= 0;
+  byId("add-foam").hidden = byId("add-rigid-roller").hidden = foamBody >= 0;
   byId("deform-game-piece").hidden = foamBody < 0 || flexDrawn.some(flex => flex.body === foamBody);
   setFoamMode(false);
 }
@@ -2411,7 +2411,12 @@ byId("add-floor").onclick = async () => {
   } catch (error) { message(error.message || String(error), true); }
 };
 
-byId("add-foam").onclick = async () => {
+byId("add-foam").onclick = byId("add-rigid-roller").onclick = async event => {
+  const deformable = event.currentTarget.id === "add-foam";
+  const commands = new Map(motors.map((motor, index) => [motor.name, {
+    voltage:motor.steer ? 0 : motor.driveTarget ?? data.ctrl[index],
+    angle:motor.steer?.value
+  }]));
   try {
     const xml = new DOMParser().parseFromString(strFromU8(files[entry]), "application/xml");
     const root = xml.documentElement;
@@ -2435,15 +2440,25 @@ byId("add-foam").onclick = async () => {
     const collider = add(foam, "geom", {name:name + "_cylinder", type:"cylinder", size:".0762 .2286",
       quat:".70710678 0 .70710678 0", mass:".22", rgba:".95 .47 .1 1",
       priority:"2", solref:".025 1", solimp:".15 .72 .022 .5 2", contype:"1", conaffinity:"7"});
-    addFoamFlex(root, foam, collider);
+    if (deformable) addFoamFlex(root, foam, collider);
     const rootCustom = root.querySelector(":scope > custom") || root.appendChild(xml.createElement("custom"));
     const marker = rootCustom.querySelector('text[name="frc_imported_game_piece"]') ||
       add(rootCustom, "text", {name:"frc_imported_game_piece"});
     marker.setAttribute("data", name);
     const next = {...files, [entry]: strToU8(new XMLSerializer().serializeToString(xml))};
-    if (!await rebuildProject(next, "Adding the foam roller")) return;
+    if (!await rebuildProject(next, "Adding the game piece")) return;
+    for (const [index, motor] of motors.entries()) {
+      const command = commands.get(motor.name);
+      if (command) data.ctrl[index] = command.voltage;
+    }
+    buildInputs();
+    for (const motor of motors) {
+      if (motor.steer) motor.steer.value = commands.get(motor.name)?.angle ?? "0";
+    }
+    readings();
     setFoamMode(true);
-    message("Added a 6 × 18 inch foam roller with estimated mass 0.22 kg. Drag it to position it.");
+    message("Added a 6 × 18 inch " + (deformable ? "foam" : "rigid") +
+      " roller with estimated mass 0.22 kg. Motor settings were kept.");
   } catch (error) { message(String(error), true); }
 };
 byId("drag-foam").onclick = () => {
