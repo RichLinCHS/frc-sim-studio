@@ -279,12 +279,45 @@ function buildInputs() {
   const directMotors = new Set([...modelDocuments(files, entry).values()].flatMap(xml =>
     [...xml.querySelectorAll("actuator > [name][joint]")].map(node => node.getAttribute("name"))));
   const actuatorType = physics.mjtObj.mjOBJ_ACTUATOR.value;
+  const podCards = new Map();
   motors = Array.from({length: model.nu}, (_, i) => {
     const name = physics.mj_id2name(model, actuatorType, i) || "Drive " + (i + 1);
+    const directJoint = directMotors.has(name) ? model.actuator_trnid[2 * i] : -1;
+    const jointName = directJoint >= 0
+      ? physics.mj_id2name(model, physics.mjtObj.mjOBJ_JOINT.value, directJoint) : "";
+    const pod = /^Swerve_([1-4])_(drive|steer)$/.exec(jointName || "");
+    if (pod && !podCards.has(pod[1])) {
+      const group = document.createElement("section");
+      group.className = "control";
+      const title = document.createElement("h3");
+      title.textContent = "Swerve pod " + pod[1];
+      group.append(title);
+      byId("controls").append(group);
+      podCards.set(pod[1], group);
+    }
+    if (pod?.[2] === "steer") {
+      const label = document.createElement("label");
+      label.textContent = "Steering angle (°)";
+      const angle = document.createElement("input");
+      angle.type = "number";
+      angle.min = "-180";
+      angle.max = "180";
+      angle.step = "1";
+      angle.value = "0";
+      label.append(angle);
+      const reading = document.createElement("small");
+      reading.className = "swerve-angle-reading";
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.textContent = "Edit steering motor";
+      edit.onclick = () => openRenameMotor(name, jointName, model.actuator_gear[6 * i]);
+      podCards.get(pod[1]).append(label, reading, edit);
+      return {name, steer:angle, joint:directJoint, reading};
+    }
     const card = document.createElement("div");
     card.className = "control";
     const label = document.createElement("label");
-    label.textContent = name.replaceAll("_", " ");
+    label.textContent = pod ? "Drive voltage" : name.replaceAll("_", " ");
     label.htmlFor = "motor-" + i;
     const setting = document.createElement("output");
     label.append(setting);
@@ -300,7 +333,9 @@ function buildInputs() {
     if (reversible) slider.min = 0;
     slider.value = reversible ? Math.abs(data.ctrl[i]) : data.ctrl[i];
     const updateControl = () => {
-      data.ctrl[i] = (reversed ? -1 : 1) * Number(slider.value);
+      const voltage = (reversed ? -1 : 1) * Number(slider.value);
+      if (pod) motors[i].driveTarget = voltage;
+      else data.ctrl[i] = voltage;
       readings();
     };
     slider.oninput = updateControl;
@@ -336,8 +371,8 @@ function buildInputs() {
       }
       card.append(rename);
     }
-    byId("controls").append(card);
-    return {name, setting, reading, slider, reversible, kraken};
+    (pod ? podCards.get(pod[1]) : byId("controls")).append(card);
+    return {name, setting, reading, slider, reversible, kraken, ...(pod ? {driveTarget:data.ctrl[i]} : {})};
   });
   editableParts = jointEditParts(files, entry);
   const partNames = [];
@@ -520,6 +555,11 @@ function isKrakenMotor(name, index) {
 function readings() {
   byId("time").textContent = data.time.toFixed(2) + " s";
   for (const [i, item] of motors.entries()) {
+    if (item.steer) {
+      const angle = data.qpos[model.jnt_qposadr[item.joint]];
+      item.reading.textContent = (Math.atan2(Math.sin(angle), Math.cos(angle)) * 180 / Math.PI).toFixed(1) + "° actual";
+      continue;
+    }
     const isFoam = item.name === "Foam_push_N";
     const isKraken = item.kraken;
     const force = data.actuator_force[i];
@@ -557,6 +597,17 @@ function animate(now) {
     const stepDeadline = performance.now() + 8;
     for (let n = 0; carry >= timestep && n < 80; n++, carry -= timestep) {
       if (n > 0 && performance.now() >= stepDeadline) break;
+      for (const [i, item] of motors.entries()) {
+        if (item.steer) {
+          const actual = data.qpos[model.jnt_qposadr[item.joint]];
+          const error = (item.steer.valueAsNumber || 0) * Math.PI / 180 - actual;
+          const speed = data.qvel[model.jnt_dofadr[item.joint]];
+          data.ctrl[i] = THREE.MathUtils.clamp(4 * Math.atan2(Math.sin(error), Math.cos(error)) - .35 * speed, -4, 4);
+        } else if (item.driveTarget !== undefined) {
+          const limit = 12 * timestep;
+          data.ctrl[i] += THREE.MathUtils.clamp(item.driveTarget - data.ctrl[i], -limit, limit);
+        }
+      }
       if (partDrag) applyPartDragForce();
       if (foamBody >= 0 && force) {
         const applied = data.xfrc_applied[index];
@@ -602,7 +653,11 @@ byId("reset").onclick = () => {
   physics.mj_resetData(model, data);
   if (selectedPart) showAppliedSoftness(partId(selectedPart));
   physics.mj_forward(model, data);
-  for (const item of motors) item.slider.value = 0;
+  for (const item of motors) {
+    if (item.steer) item.steer.value = 0;
+    else item.slider.value = 0;
+    if (item.driveTarget !== undefined) item.driveTarget = 0;
+  }
   byId("piece-force").value = 0;
   byId("deform-game-piece").onclick = async () => {
   if (foamBody < 0) return;

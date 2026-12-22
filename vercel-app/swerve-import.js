@@ -73,7 +73,7 @@ export function addSimplifiedSwerve(engine, model, files, entry) {
       const wheel = append(steering, "body", {name:prefix+"_wheel"});
       append(wheel, "joint", {name:prefix+"_drive", type:"hinge", axis:axle, damping:".008"});
       append(wheel, "geom", {name:prefix+"_tread", type:"cylinder", zaxis:axle, size:radius+" "+halfWidth,
-        mass:".2", rgba:".18 .21 .25 1", contype:"8", conaffinity:"1", friction:"1 .008 .001"});
+        mass:".2", rgba:".18 .21 .25 1", contype:"8", conaffinity:"1", friction:"1 .008 .001", solref:".012 1"});
       for (const collider of pod.querySelectorAll(":scope > geom")) {
         collider.setAttribute("conaffinity", "0");
         collider.setAttribute("contype", "0");
@@ -82,6 +82,12 @@ export function addSimplifiedSwerve(engine, model, files, entry) {
       append(actuators, "general", krakenAttributes(prefix+"_drive", prefix+"_Drive_Kraken", 6.75, 40));
       append(actuators, "general", krakenAttributes(prefix+"_steer", prefix+"_Steer_Kraken", 12.8, 40));
     }
+    const option = xml.documentElement.querySelector(":scope > option") || append(xml.documentElement, "option", {});
+    if (!option.hasAttribute("integrator") || option.getAttribute("integrator") === "Euler") {
+      option.setAttribute("integrator", "implicitfast");
+    }
+    const timestep = Number(option.getAttribute("timestep")) || .002;
+    if (timestep > .001) option.setAttribute("timestep", ".001");
     const next = {...files}, writer = new XMLSerializer();
     for (const [path, doc] of docs) if (changed.has(doc)) next[path] = strToU8(writer.serializeToString(doc));
     return next;
