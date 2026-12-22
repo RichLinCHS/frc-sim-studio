@@ -103,12 +103,12 @@ function importEstimate(files, chosen) {
   const signature = JSON.stringify([chosen, Object.entries(files).sort().map(([name, file]) => [name, file.byteLength])]);
   let hash = 2166136261;
   for (let i = 0; i < signature.length; i++) hash = Math.imul(hash ^ signature.charCodeAt(i), 16777619);
-  const key = "frc-import-time-v2:" + (hash >>> 0).toString(16);
+  const key = "frc-import-time-v3:" + (hash >>> 0).toString(16);
   let measured;
   try { measured = Number(localStorage.getItem(key)); } catch {}
   const mib = [...new Set(Object.values(files))].reduce((sum, file) => sum + file.byteLength, 0) / 1048576;
   const urdf = /\.urdf$/i.test(chosen || "");
-  const seconds = measured > 0 ? measured : 4 + mib * (urdf ? 3.7 : 1.8);
+  const seconds = measured > 0 ? measured : 4 + mib * (urdf ? 5 : 2.2);
   return {
     seconds,
     measured: measured > 0,
@@ -318,25 +318,26 @@ export function mountImportPage({open, pause, ready}) {
     timerDisplay.hidden = false;
     const updateTime = () => {
       const elapsed = (performance.now() - started) / 1000;
-      const allowance = Math.max(1, Math.min(20, estimate.seconds * .08));
-      const countdown = estimate.seconds - elapsed;
-      const remaining = countdown > 0 ? countdown : allowance - ((-countdown) % allowance);
-      const label = countdown <= 0 ? "Revised rough ETA" : estimate.measured ? "ETA" : "Rough ETA";
-      timerDisplay.textContent = "Elapsed " + readableTime(elapsed) + " · " + label + " " + readableTime(remaining);
+      const remaining = estimate.seconds - elapsed;
+      const estimateText = remaining > 0
+        ? (estimate.measured ? "ETA " : "Rough ETA ") + readableTime(remaining)
+        : "Taking longer than estimated";
+      timerDisplay.textContent = "Elapsed " + readableTime(elapsed) + " · " + estimateText;
     };
     updateTime();
     const timer = setInterval(updateTime, 500);
     try {
       const startImport = () => open(inspection.files, chosen, get("mesh-units").value, title, announce, currentImport.signal);
+      let result;
       if (navigator.locks) {
-        await navigator.locks.request("frc-sim-studio-import", {ifAvailable:true}, lock => {
+        result = await navigator.locks.request("frc-sim-studio-import", {ifAvailable:true}, lock => {
           if (!lock) throw Error("Another FRC Sim Studio tab is importing. Wait for it to finish, or cancel it in that tab and retry here.");
           return startImport();
         });
       } else {
-        await startImport();
+        result = await startImport();
       }
-      estimate.record((performance.now() - started) / 1000);
+      if (!result?.cached) estimate.record((performance.now() - started) / 1000);
       location.hash = "";
       announce("");
     } catch (error) {

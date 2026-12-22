@@ -1,5 +1,5 @@
-import {addSimplifiedSwerve} from "./swerve-import.js";
-import {releaseImportedChassis} from "./import-floor.js";
+import {addSimplifiedSwerve, usePlateMeshesForSwerveFloor} from "./swerve-import.js";
+import {releaseImportedChassis, removeImportOriginCube} from "./import-floor.js";
 import {smoothFlexSurface, updateFlexSurface} from "./flex-surface.js";
 import {importCacheKey, readImportCache, writeImportCache} from "./import-cache.js";
 import {buildBeltSurfaces, existingBeltSetup, saveBeltMotion, stepWithBeltTraction, updateBeltSurfaces} from "./belt-motion.js";
@@ -773,7 +773,7 @@ mountImportPage({
         lightweightView = lightweight;
         openProject(cached.imported.files, cached.imported.entry, label, false, compiled);
         message(cached.imported.notice + " Reused the previous import.");
-        return;
+        return {cached:true};
       }
     }
     const savedMjcf = !!entry && /\.xml$/i.test(entry);
@@ -828,8 +828,10 @@ mountImportPage({
         : stabilizeIntakeFixtures(filesWithContacts, imported.entry);
       const shaftHardware = prepareShaftHardware(fixtures.files, imported.entry, candidate);
       const mountedPlates = joinIntakePivotPlates(shaftHardware.files, imported.entry, candidate);
-      const chassisFiles = freeChassis ? releaseImportedChassis(mountedPlates, imported.entry) : mountedPlates;
-      const chassisReleased = chassisFiles !== mountedPlates;
+      const withoutCube = removeImportOriginCube(mountedPlates, imported.entry);
+      const originRemoved = withoutCube !== mountedPlates;
+      const chassisFiles = freeChassis ? releaseImportedChassis(withoutCube, imported.entry) : withoutCube;
+      const chassisReleased = chassisFiles !== withoutCube;
       const hardware = {...shaftHardware, files:chassisFiles};
       const platesJoined = mountedPlates !== shaftHardware.files;
       const intakeDrives = autoMotors
@@ -840,10 +842,12 @@ mountImportPage({
       const swerveNotice = swerveAdded
         ? " Added simplified swerve drive and steering controls. Wheel geometry and reductions are estimates."
         : staticSwerve ? " Fixed swerve meshes have no steering or drive joints." : "";
-      const drives = {files:swerveFiles, notice:intakeDrives.notice + swerveNotice};
+      const floorFiles = usePlateMeshesForSwerveFloor(swerveFiles, imported.entry);
+      const drives = {files:floorFiles, notice:intakeDrives.notice + swerveNotice +
+        (floorFiles !== swerveFiles ? " Tightened plate contact against the floor." : "")};
       const drivesChanged = drives.files !== hardware.files;
       if (!drivesChanged) imported.notice += drives.notice;
-      if (chassisReleased || platesJoined || hardware.count || fixtures.count || needsContacts || drivesChanged) {
+      if (originRemoved || chassisReleased || platesJoined || hardware.count || fixtures.count || needsContacts || drivesChanged) {
         progress("Applying contacts, shaft attachments, and detected motors…");
         try {
           let rebuilt, motorNotice = drivesChanged ? drives.notice : "";
@@ -860,7 +864,7 @@ mountImportPage({
               }
             }
             if (!rebuilt) {
-              if (!(chassisReleased || platesJoined || hardware.count || fixtures.count || needsContacts)) throw error;
+              if (!(originRemoved || chassisReleased || platesJoined || hardware.count || fixtures.count || needsContacts)) throw error;
               rebuilt = await compileInBackground(hardware.files, imported.entry, units, progress, signal);
               motorNotice = " Automatic motor setup did not compile. The mounting repairs were applied.";
             }
@@ -872,13 +876,14 @@ mountImportPage({
           imported.files = rebuilt.imported.files;
           if (needsContacts) imported.notice += contactNotice;
           imported.notice += motorNotice;
+          if (originRemoved) imported.notice += " Removed the CAD origin cube.";
           if (chassisReleased) imported.notice += " Chassis is free to settle under gravity.";
           if (platesJoined) imported.notice += " Joined both intake plates to the deployment hinge.";
           if (hardware.count) imported.notice += " Attached " + hardware.count + " parts to matching shafts.";
           if (fixtures.count) imported.notice += " Fixed " + fixtures.count + " parts with fixture, chain, or sprocket mounting repairs.";
         } catch (error) {
           if (signal.aborted) throw error;
-          if (needsContacts && (chassisReleased || platesJoined || hardware.count || fixtures.count || drives.notice)) {
+          if (needsContacts && (originRemoved || chassisReleased || platesJoined || hardware.count || fixtures.count || drives.notice)) {
             const fallback = await compileInBackground(contactModel.files, imported.entry, units, progress, signal);
             const replacement = fallback.model || loadCompiled(physics, fallback.binary);
             finalBinary = fallback.binary;

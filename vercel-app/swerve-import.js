@@ -56,6 +56,40 @@ export function addSimplifiedSwerve(engine, model, files, entry) {
       return geom === undefined ? null : {pod, id, center:wheelPatch(model, state, geom)};
     });
     if (placements.some(item => !item || !item.center.toArray().every(Number.isFinite))) return files;
+    const rootId = engine.mj_name2id(model, engine.mjtObj.mjOBJ_BODY.value, "root");
+    const podIds = new Set(placements.map(({id}) => id));
+    const floor = engine.mj_name2id(model, engine.mjtObj.mjOBJ_GEOM.value, "frc_import_floor");
+    const skip = new Set(["origin_cube", "gb_pivot_plate", "intake_plate", "intake_plate_1"].map(name =>
+      engine.mj_name2id(model, engine.mjtObj.mjOBJ_BODY.value, name)));
+    let lowest = Math.min(...placements.map(({center}) => center.z - radius));
+    if (floor >= 0) for (let i = 0; i < model.ngeom; i++) {
+      const body = model.geom_bodyid[i];
+      if (!body || podIds.has(body) || skip.has(body) ||
+          !((model.geom_conaffinity[i] & model.geom_contype[floor]) ||
+            (model.geom_contype[i] & model.geom_conaffinity[floor]))) continue;
+      let ancestor = body;
+      while (ancestor > 0 && ancestor !== rootId) ancestor = model.body_parentid[ancestor];
+      if (ancestor !== rootId) continue;
+      let bottom = state.geom_xpos[i * 3 + 2];
+      for (let j = 0; j < 3; j++) {
+        const axis = state.geom_xmat[i * 9 + 6 + j];
+        bottom += axis * model.geom_aabb[i * 6 + j] - Math.abs(axis) * model.geom_aabb[i * 6 + j + 3];
+      }
+      lowest = Math.min(lowest, bottom);
+    }
+    // Equalize all four proxy treads and clear neighboring CAD collision boxes.
+    for (const {center} of placements) center.z = lowest + radius - .008;
+    const chassisCenter = placements.reduce((sum, item) => sum.add(item.center), new Vector3()).multiplyScalar(.25);
+    const plates = ["intake_plate", "intake_plate_1"].map(name =>
+      engine.mj_name2id(model, engine.mjtObj.mjOBJ_BODY.value, name));
+    const forward = new Vector3(1, 0, 0);
+    if (plates.every(id => id > 0)) {
+      const front = new Vector3().fromArray(state.xpos, plates[0] * 3)
+        .add(new Vector3().fromArray(state.xpos, plates[1] * 3)).multiplyScalar(.5).sub(chassisCenter);
+      if (Math.abs(front.y) > Math.abs(front.x)) forward.set(0, Math.sign(front.y), 0);
+      else if (Math.abs(front.x) > .01) forward.set(Math.sign(front.x), 0, 0);
+    }
+    const forwardAxle = new Vector3(-forward.y, forward.x, 0);
     const actuators = xml.documentElement.querySelector(":scope > actuator") ||
       append(xml.documentElement, "actuator", {});
     const changed = new Set([xml, root.ownerDocument]);
@@ -65,7 +99,7 @@ export function addSimplifiedSwerve(engine, model, files, entry) {
       const inverse = new Quaternion(q[m+1], q[m+2], q[m+3], q[m]).invert();
       const vector = v => v.applyQuaternion(inverse).toArray().join(" ");
       const pos = vector(center.sub(new Vector3().fromArray(state.xpos, id * 3)));
-      const up = vector(new Vector3(0, 0, 1)), axle = vector(new Vector3(0, 1, 0));
+      const up = vector(new Vector3(0, 0, 1)), axle = vector(forwardAxle.clone());
       const prefix = "Swerve_" + (index+1);
       const steering = append(pod, "body", {name:prefix+"_carrier", pos});
       append(steering, "inertial", {pos:"0 0 0", mass:".15", diaginertia:".0003 .0003 .0003"});
@@ -94,4 +128,51 @@ export function addSimplifiedSwerve(engine, model, files, entry) {
   } finally {
     state.delete();
   }
+}
+
+export function usePlateMeshesForSwerveFloor(files, entry) {
+  const docs = modelDocuments(files, entry);
+  const all = [...docs.values()];
+  if (!all.some(xml => xml.querySelector('joint[name="Swerve_1_drive"]'))) return files;
+  const floor = all.map(xml => xml.querySelector('worldbody > geom[name="frc_import_floor"][contype="1"]')).find(Boolean);
+  if (!floor) return files;
+  const plates = all.flatMap(xml => [...xml.querySelectorAll('body[name="gb_pivot_plate"], body[name="intake_plate"], body[name="intake_plate_1"]')]);
+  const targets = plates.flatMap(body => {
+    const mesh = body.querySelector(':scope > geom[type="mesh"][mesh]');
+    const boxes = [...body.querySelectorAll(':scope > geom[type="box"][group="3"][contype="8"]')]
+      .filter(box => Number(box.getAttribute("conaffinity")) & 1);
+    return mesh && boxes.length ? [{body, mesh, boxes}] : [];
+  });
+  if (!targets.length || (Number(floor.getAttribute("conaffinity")) & 8)) return files;
+
+  const replaced = new Set(targets.flatMap(({boxes}) => boxes));
+  const contacts = all.flatMap(xml => [...xml.querySelectorAll("[contype], [conaffinity]")]);
+  const used = contacts.reduce((mask, node) =>
+    mask | Number(node.getAttribute("contype")) | Number(node.getAttribute("conaffinity")), 0);
+  let bit = 16;
+  while ((used & bit) && bit < 0x40000000) bit *= 2;
+  if (used & bit) return files;
+  const changed = new Set([floor.ownerDocument]);
+  floor.setAttribute("contype", bit);
+  for (const node of contacts) {
+    const affinity = Number(node.getAttribute("conaffinity"));
+    if (replaced.has(node) || !(affinity & 1)) continue;
+    node.setAttribute("conaffinity", affinity | bit);
+    changed.add(node.ownerDocument);
+  }
+  for (const {body, mesh} of targets) {
+    const contact = mesh.cloneNode(false);
+    contact.setAttribute("name", "frc_floor_mesh_" + body.getAttribute("name"));
+    contact.setAttribute("group", "4");
+    contact.setAttribute("rgba", "0 0 0 0");
+    contact.setAttribute("mass", "0");
+    contact.removeAttribute("density");
+    contact.setAttribute("contype", "0");
+    contact.setAttribute("conaffinity", bit);
+    body.appendChild(contact);
+    changed.add(body.ownerDocument);
+  }
+  const next = {...files}, writer = new XMLSerializer();
+  for (const [path, doc] of docs) if (changed.has(doc)) next[path] = strToU8(writer.serializeToString(doc));
+  return next;
 }

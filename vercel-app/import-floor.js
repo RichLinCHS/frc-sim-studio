@@ -94,3 +94,25 @@ export function releaseImportedChassis(files, entry) {
   }
   return files;
 }
+export function removeImportOriginCube(files, entry) {
+  const docs = modelDocuments(files, entry);
+  for (const [path, xml] of docs) {
+    const cube = xml.querySelector('body[name="origin_cube"]');
+    if (!cube?.querySelector(':scope > geom[mesh="Origin_Cube"]') ||
+        cube.querySelector(":scope > joint, :scope > freejoint")) continue;
+    const geoms = [...cube.querySelectorAll(":scope > geom")];
+    if ([...docs.values()].some(doc => [...doc.querySelectorAll("[body], [body1], [body2], [objname], [refname], [geom1], [geom2]")].some(node =>
+      ["body","body1","body2","objname","refname"].some(attr => node.getAttribute(attr) === "origin_cube") ||
+      ["geom1","geom2"].some(attr => node.hasAttribute(attr) && geoms.some(geom => geom.getAttribute("name") === node.getAttribute(attr)))))) continue;
+    const frame = xml.createElement("frame");
+    for (const attr of ["pos","quat","euler","axisangle","xyaxes","zaxis","childclass"]) {
+      if (cube.hasAttribute(attr)) frame.setAttribute(attr, cube.getAttribute(attr));
+    }
+    for (const child of [...cube.children]) {
+      if (child.tagName !== "geom" && child.tagName !== "inertial") frame.append(child);
+    }
+    cube.replaceWith(frame);
+    return {...files, [path]:strToU8(new XMLSerializer().serializeToString(xml))};
+  }
+  return files;
+}
